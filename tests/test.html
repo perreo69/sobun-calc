@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>파서 단위 테스트</title>
+<style>
+  body{background:#0a0d12;color:#e9f0f7;font-family:system-ui,sans-serif;margin:0;padding:16px;font-size:14px}
+  h1{font-size:17px;margin:0 0 4px}
+  .sum{font-size:15px;font-weight:800;margin:10px 0 14px}
+  .ok{color:#41e08b}.bad{color:#ff5f5f}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  td,th{padding:6px 5px;border-bottom:1px solid #1e2731;text-align:left;vertical-align:top}
+  th{color:#8494a4;font-weight:700}
+  code{font-family:ui-monospace,Menlo,monospace;color:#a8e6ff}
+  .r-bad{color:#ff9b9b}
+  .r-ok{color:#9fe8bd}
+</style>
+</head>
+<body>
+<h1>한국어 중량 발화 파서 단위 테스트</h1>
+<div class="sum" id="sum">실행 중…</div>
+<table id="tbl"><thead><tr><th>발화</th><th>기대</th><th>실제</th><th>결과</th></tr></thead><tbody></tbody></table>
+<script src="../parser.js"></script>
+<script>
+(function(){
+  var P = window.SobunParse;
+  var W = function(v){ return {kind:'weight', value:v}; };
+  var cases = [
+    ['25.4', W(25.4)],
+    ['25점4', W(25.4)],
+    ['이십오점사', W(25.4)],
+    ['25키로 400', W(25.4)],
+    ['18킬로', W(18)],
+    ['12.35', W(12.35)],
+    ['십팔점오', W(18.5)],
+    ['이십오 쩜 사', W(25.4)],
+    ['25 킬로 4', W(25.4)],
+    ['구십구점구구', W(99.99)],
+    ['백이십삼점사오', W(123.45)],
+    ['4.5kg', W(4.5)],
+    ['2키로 250', W(2.25)],
+    ['1.234', W(1.234)],
+    ['삼십', W(30)],
+    ['0.5', W(0.5)],
+    ['이십오 킬로 사백 그램', W(25.4)],
+    ['삼겹살 이십오점사', W(25.4)],
+    ['25', W(25)],
+    ['이오 점 사', W(25.4)],
+    ['십 점 오', W(10.5)],
+    ['25키로', W(25)],
+    ['24.85킬로', W(24.85)],
+    ['3키로 200그램', W(3.2)],
+    ['영 점 오', W(0.5)],
+    ['이십오점사 킬로', W(25.4)],
+    ['육십사 점 칠오', W(64.75)],
+    ['25키로400', W(25.4)],
+    ['이십오키로사백', W(25.4)],
+    ['400그램', W(0.4)],
+    ['삼겹살이십오점사', W(25.4)],
+    ['24.85킬로', W(24.85)],
+    ['삼십오 점 이', W(35.2)],
+    ['25,4', W(25.4)],
+    ['직전 취소', {kind:'undo'}],
+    ['방금 취소', {kind:'undo'}],
+    ['취소', {kind:'undo'}],
+    ['일시정지', {kind:'pause'}],
+    ['멈춰', {kind:'pause'}],
+    ['재개', {kind:'resume'}],
+    ['오늘 삼겹살 좀 많네', {kind:'none'}],
+    ['', {kind:'none'}],
+    ['그거 어디 있냐', {kind:'none'}],
+    ['1번 박스 갖다줘', {kind:'none'}],
+    ['500', W(500)]
+  ];
+  var pass=0, fail=0, rows='';
+  cases.forEach(function(c){
+    var exp=c[1], got;
+    try { got = P.parse(c[0]); } catch(e) { got = {kind:'throw', error:String(e)}; }
+    var ok = got.kind===exp.kind && (exp.kind!=='weight' || Math.abs((got.value||0)-exp.value) < 1e-9);
+    if(ok) pass++; else fail++;
+    var expTxt = exp.kind==='weight' ? exp.value+' kg' : exp.kind;
+    var gotTxt = got.kind==='weight' ? got.value+' kg' : got.kind + (got.error? ' '+got.error : '');
+    rows += '<tr class="'+(ok?'r-ok':'r-bad')+'"><td><code>'+String(c[0]||'""').replace(/</g,'&lt;')+'</code></td><td>'+expTxt+'</td><td>'+gotTxt+'</td><td>'+(ok?'통과':'실패')+'</td></tr>';
+  });
+  document.querySelector('#tbl tbody').innerHTML = rows;
+  var s = document.getElementById('sum');
+  s.className = 'sum ' + (fail? 'bad':'ok');
+  s.textContent = '총 ' + cases.length + '건 · 통과 ' + pass + ' · 실패 ' + fail;
+  window.__TESTS = { total: cases.length, pass: pass, fail: fail };
+})();
+</script>
+</body>
+</html>
