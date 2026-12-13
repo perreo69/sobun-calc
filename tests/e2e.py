@@ -45,6 +45,11 @@ with sync_playwright() as p:
     check("초기 합계 0.00", txt("#totalVal") == "0.00", txt("#totalVal"))
     check("초기 남은중량 —", "—" in tile("Remain"), tile("Remain"))
     check("초기 저장 버튼 비활성", page.is_disabled("#saveBtn"))
+    check("흰색 배경", page.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(255, 255, 255)",
+          page.evaluate("getComputedStyle(document.body).backgroundColor"))
+    check("테마 전환 버튼 없음", page.locator("#themeBtn").count() == 0)
+    check("data-theme 없음", page.evaluate("!document.documentElement.hasAttribute('data-theme')"))
+    check("테마 저장값 없음", page.evaluate("localStorage.getItem('sobun.theme.v1') === null"))
 
     # 2) 기준 입력
     page.fill("#nameInput", "돈전지 소분")
