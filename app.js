@@ -318,6 +318,18 @@
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   var rec = null, wantListen = false, paused = false, restartTimer = null, denied = false;
 
+  /* 안드로이드 앱(WebView)에서는 앱에 내장된 Vosk 모델로 100% 오프라인 인식 */
+  function nativeSpeech() {
+    try {
+      var a = window.AndroidSpeech;
+      return (a && typeof a.start === 'function') ? a : null;
+    } catch (e) { return null; }
+  }
+  var NATIVE = nativeSpeech();
+  var nativeState = NATIVE ? 'loading' : '';
+  var nativeDetail = '';
+  var lastPartial = '';
+
   function setMic(mode) {
     var btn = $('micBtn'), label = $('micLabel'), led = $('ledDot'), st = $('micState');
     btn.classList.remove('listening', 'paused', 'denied');
@@ -327,11 +339,14 @@
       btn.classList.add('listening');
       label.textContent = '일시정지';
       led.classList.add('on');
-      st.textContent = '듣는 중 — 숫자만 말하세요';
+      st.textContent = lastPartial ? ('듣는 중 · ' + lastPartial) : '듣는 중 — 숫자만 말하세요';
     } else if (mode === 'starting') {
       btn.classList.add('listening');
       label.textContent = '연결 중';
       st.textContent = '마이크 준비 중…';
+    } else if (mode === 'loading') {
+      label.textContent = '준비 중';
+      st.textContent = nativeDetail || '음성 엔진 준비 중…';
     } else if (mode === 'paused') {
       btn.classList.add('paused');
       label.textContent = '재개';
@@ -340,7 +355,8 @@
     } else if (mode === 'denied') {
       btn.classList.add('denied');
       label.textContent = '음성 시작';
-      st.textContent = '마이크 권한이 필요해요 · 주소창 자물쇠에서 허용';
+      st.textContent = NATIVE ? '마이크 권한이 필요해요 · 설정 > 앱 > 소분 계산기 > 권한'
+        : '마이크 권한이 필요해요 · 주소창 자물쇠에서 허용';
       st.classList.add('warn');
     } else {
       label.textContent = '음성 시작';
@@ -415,6 +431,16 @@
   }
 
   function startListening() {
+    if (NATIVE) {
+      ensureAudio();
+      if (nativeState === 'loading') { toast('음성 엔진 준비 중이에요 · 잠시만요'); return; }
+      if (nativeState === 'denied') toast('설정에서 마이크 권한을 허용해 주세요', true);
+      wantListen = true; paused = false; denied = false; lastPartial = '';
+      setMic('starting');
+      keepAwake();
+      try { NATIVE.start(); } catch (e) { setMic('idle'); toast('음성 엔진을 시작할 수 없어요', true); }
+      return;
+    }
     if (!SR) { toast('이 브라우저는 음성인식을 지원하지 않아요 · 직접 입력을 써 주세요', true); return; }
     ensureAudio();
     if (!rec) rec = makeRec();
@@ -427,11 +453,75 @@
   function pauseListening() {
     wantListen = false; paused = true;
     clearTimeout(restartTimer);
-    try { if (rec) rec.stop(); } catch (e) { }
-    setMic('paused');
     releaseWake();
     playSoft();
+    if (NATIVE) {
+      lastPartial = '';
+      try { NATIVE.stop(); } catch (e) { }
+      setMic('paused');
+      return;
+    }
+    try { if (rec) rec.stop(); } catch (e) { }
+    setMic('paused');
   }
+
+  /* ---------------- 안드로이드 네이티브 인식 결과 ---------------- */
+  /*
+   * Vosk 한국어 모델은 숫자를 [25] 처럼 대괄호로, 소수점을 [쩜]·[점] 처럼,
+   * 흔들리는 음절을 (십) 처럼 괄호로 내보낸다. 파서가 읽을 수 있게 다듬는다.
+   */
+  function cleanSpeech(text) {
+    var t = String(text == null ? '' : text);
+    t = t.replace(/[\[\(]\s*쩜\s*[\]\)]/g, ' 점 ');
+    t = t.replace(/[\[\(]\s*점\s*[\]\)]/g, ' 점 ');
+    t = t.replace(/[\[\(]\s*킬로\s*[\]\)]/g, ' 킬로 ');
+    t = t.replace(/[\[\]]/g, ' ');
+    t = t.replace(/[\(\)]/g, ' ');
+    t = t.replace(/㎏|KG|Kg|kg/g, ' 킬로 ');
+    t = t.replace(/\s+/g, ' ').trim();
+    t = t.replace(/\s*(입니다|이에요|예요|입니다요|요)$/, '').trim();
+    return t;
+  }
+
+  window.__onAndroidSpeech = function (text, isFinal) {
+    text = cleanSpeech(text);
+    if (!isFinal) {
+      lastPartial = text;
+      if (wantListen) setMic('listening');
+      return;
+    }
+    lastPartial = '';
+    if (!text) { if (wantListen) setMic('listening'); return; }
+    clearFail();
+    handleFinal(text, P.parse(text));
+    if (wantListen) setMic('listening');
+  };
+
+  window.__onAndroidSpeechState = function (state, detail) {
+    nativeState = state || 'idle';
+    nativeDetail = detail || '';
+    if (state === 'loading') { setMic('loading'); return; }
+    if (state === 'ready') {
+      if (wantListen) { setMic('starting'); try { NATIVE.start(); } catch (e) { setMic('idle'); } }
+      else setMic('idle');
+      return;
+    }
+    if (state === 'listening') { wantListen = true; paused = false; setMic('listening'); keepAwake(); return; }
+    if (state === 'stopped') {
+      lastPartial = '';
+      if (wantListen) paused = true;
+      wantListen = false;
+      releaseWake();
+      setMic(paused ? 'paused' : 'idle');
+      return;
+    }
+    if (state === 'denied') { wantListen = false; denied = true; setMic('denied'); toast('마이크 권한을 허용해 주세요', true); return; }
+    if (state === 'error') { wantListen = false; setMic('idle'); toast(detail || '음성 엔진에 문제가 생겼어요', true); return; }
+  };
+
+  window.addEventListener('pagehide', function () {
+    if (NATIVE && wantListen) { try { NATIVE.stop(); } catch (e) { } }
+  });
 
   /* ---------------- 화면 꺼짐 방지 ---------------- */
   var wake = null;
@@ -803,6 +893,32 @@
     toast(pref.muted ? '무음' : '소리 켜짐');
   });
 
+  /* ---------------- 화면 밝기 (라이트/다크) ---------------- */
+  var LS_THEME = 'sobun.theme.v1';
+  function applyTheme(t) {
+    var light = t === 'light';
+    document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
+    var btn = $('themeBtn');
+    if (btn) {
+      btn.textContent = light ? '🌙' : '☀️';
+      btn.setAttribute('aria-label', light ? '어두운 화면으로' : '밝은 화면으로');
+    }
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', light ? '#f2f5f8' : '#0a0d12');
+    if (NATIVE && NATIVE.setSystemBars) { try { NATIVE.setSystemBars(light); } catch (e) { } }
+    try { localStorage.setItem(LS_THEME, light ? 'light' : 'dark'); } catch (e) { }
+  }
+  function loadTheme() {
+    var t = 'dark';
+    try { t = localStorage.getItem(LS_THEME) || 'dark'; } catch (e) { }
+    applyTheme(t);
+  }
+  if ($('themeBtn')) {
+    $('themeBtn').addEventListener('click', function () {
+      applyTheme(document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light');
+    });
+  }
+
   $('nameInput').addEventListener('input', function () {
     state.name = $('nameInput').value;
     saveCurrent();
@@ -857,12 +973,15 @@
   /* ---------------- 시작 ---------------- */
   loadPref();
   loadCurrent();
+  loadTheme();
   $('muteBtn').textContent = pref.muted ? '🔇' : '🔊';
   $('muteBtn').classList.toggle('off', pref.muted);
   $('nameInput').value = state.name;
   render();
 
-  if (!SR) {
+  if (NATIVE) {
+    setMic('loading');
+  } else if (!SR) {
     $('micState').textContent = '이 브라우저는 음성인식 미지원 · 직접 입력 사용';
   }
 
@@ -890,6 +1009,10 @@
     errors: function () { return errLog.slice(); },
     startListening: startListening,
     pauseListening: pauseListening,
-    isListening: function () { return wantListen; }
+    isListening: function () { return wantListen; },
+    native: function () { return !!NATIVE; },
+    nativeState: function () { return nativeState; },
+    theme: function (t) { applyTheme(t); },
+    currentTheme: function () { return document.documentElement.getAttribute('data-theme'); }
   };
 })();

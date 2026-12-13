@@ -39,6 +39,30 @@
 - 작업 중에는 화면이 꺼지지 않도록 wake lock을 요청합니다(지원 기기).
 - 마이크는 **https 주소**에서만 열립니다. `file://`로 연 파일에서는 음성인식이 동작하지 않습니다.
 
+## 안드로이드 앱 (완전 오프라인 APK)
+
+웹 버전은 음성인식 때 구글 서버를 쓰지만, `android/` 앱은 **인터넷 권한 자체가 없습니다(데이터 사용 0%)**. 폰 안에 Vosk 한국어 모델(`vosk-model-small-ko-0.22`, 약 87MB)을 내장하고 앱 안에서 음성인식을 합니다.
+
+### 받아서 설치하기
+
+1. GitHub **Actions** 탭 → `Build APK` → 최신 실행의 `sobun-calc-apk` 내려받기
+   (또는 Releases 의 `apk-latest` 에서 `sobun-calc.apk`)
+2. 폰으로 옮겨 설치 → 처음 한 번만 "출처를 알 수 없는 앱 설치" 허용
+3. 첫 실행 때 마이크 권한 허용 → 10~30초 **음성 모델 준비 %** 진행 후 `음성 시작`
+
+### 빌드
+
+```bash
+cd android
+./gradlew assembleDebug          # model-ko.zip 은 자동으로 내려받습니다
+# 결과: android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+- `main` 에 `android/**` 변경을 푸시하거나 Actions 에서 수동 실행하면 GitHub Actions 가 APK 를 만들어 Release 에 올립니다.
+- 웹 자산(`index.html`, `app.js`, …)은 빌드할 때 `android/app/src/main/assets/www` 로 복사되므로 **웹/앱 코드는 한 벌**입니다.
+- 앱은 `window.AndroidSpeech` 가 있을 때만 네이티브 음성인식을 쓰고, 웹에서는 기존 Web Speech API 그대로 동작합니다.
+- 서명은 저장소에 들어 있는 공개 디버그 키(`android/app/debug.keystore`)입니다. 테스트 설치용이며 플레이스토어 배포용이 아닙니다.
+
 ## 파일 구성
 
 ```
@@ -49,8 +73,11 @@ parser.js               한국어 중량 발화 파서 (순수 함수)
 manifest.webmanifest    PWA 설정(홈 화면 추가)
 sw.js                   서비스워커(앱 셸 오프라인 캐시)
 icons/                  앱 아이콘
-tests/test.html         파서 단위 테스트 44건
+tests/test.html         파서 단위 테스트 45건
 tests/e2e.py            모바일 뷰포트(390x844) 브라우저 동작 검증
+tests/native_bridge.py  안드로이드 앱(네이티브 음성인식) 경로 검증
+android/                안드로이드 앱 (WebView + Vosk 오프라인 음성인식)
+.github/workflows/      APK 빌드 워크플로
 ```
 
 ## 테스트
@@ -59,6 +86,7 @@ tests/e2e.py            모바일 뷰포트(390x844) 브라우저 동작 검증
 # 파서 단위 테스트: 브라우저로 tests/test.html 을 열면 결과가 표시됩니다
 # 브라우저 동작 검증 (Playwright)
 python3 tests/e2e.py
+python3 tests/native_bridge.py   # window.AndroidSpeech 를 흉내 내 앱 경로 확인
 ```
 
 `tests/e2e.py`는 390x844 모바일 뷰포트에서 기준 입력 → 음성 인식 경로 → 직접 입력 → 취소 → 수정 → 목표 도달/초과 → 저장 → 저장 내역 수정 → 새로고침 유지 → PWA 자산 → 콘솔 오류 0건까지 확인합니다.

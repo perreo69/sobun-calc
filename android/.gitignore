@@ -1,0 +1,13 @@
+# Android 빌드 산출물 / 로컬 설정
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 한국어 모델(약 87MB)은 빌드할 때 내려받는다 (ang: fetchModel 태스크)
+app/src/main/assets/model-ko.zip
+app/src/main/assets/model-ko.zip.part

@@ -1,0 +1,4 @@
+// 소분 계산기 Android 앱 (오프라인 WebView + Vosk 음성인식)
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}
