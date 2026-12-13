@@ -73,7 +73,6 @@ class SpeechEngine implements RecognitionListener {
             recognizer = new Recognizer(model, SAMPLE_RATE);
             recognizer.setWords(false);
             recognizer.setPartialWords(false);
-            service = new SpeechService(recognizer, SAMPLE_RATE);
             ready = true;
             Log.i(TAG, "음성 엔진 준비 완료: " + dir);
             host.jsState("ready", "");
@@ -154,12 +153,21 @@ class SpeechEngine implements RecognitionListener {
     /* ---------------- 듣기 ---------------- */
 
     void start() {
-        if (service == null || !ready) {
+        if (recognizer == null || !ready) {
             host.jsState("loading", "음성 엔진 준비 중…");
             return;
         }
         if (listening) {
             host.jsState("listening", "");
+            return;
+        }
+        // AudioRecord 는 마이크 권한이 있어야 만들어진다 → 권한 허용 뒤에 만든다
+        try {
+            if (service == null) service = new SpeechService(recognizer, SAMPLE_RATE);
+        } catch (Throwable t) {
+            Log.e(TAG, "마이크 열기 실패", t);
+            service = null;
+            host.jsState("error", "마이크를 열지 못했어요: " + describe(t));
             return;
         }
         boolean started = service.startListening(this);
