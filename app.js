@@ -316,7 +316,7 @@
 
   /* ---------------- 음성 인식 (Web Speech API) ---------------- */
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  var rec = null, wantListen = false, paused = false, restartTimer = null, denied = false;
+  var rec = null, wantListen = false, paused = false, restartTimer = null, denied = false, recActive = false;
 
   function setMic(mode) {
     var btn = $('micBtn'), label = $('micLabel'), led = $('ledDot'), st = $('micState');
@@ -359,24 +359,74 @@
     playErr();
   }
 
-  function onResult(e) {
-    for (var i = e.resultIndex; i < e.results.length; i++) {
-      var res = e.results[i];
-      if (!res.isFinal) continue;
-      var picked = null;
-      for (var k = 0; k < res.length; k++) {
-        var t = res[k] && res[k].transcript ? res[k].transcript : '';
-        var p = P.parse(t);
-        if (p.kind !== 'none') { picked = { text: t, parsed: p }; break; }
-      }
-      if (!picked) {
-        var t0 = res[0] && res[0].transcript ? res[0].transcript : '';
-        picked = { text: t0, parsed: { kind: 'none' } };
-      }
-      if (picked.parsed.kind === 'none' && !picked.text.trim()) continue;
-      clearFail();
-      handleFinal(picked.text.trim(), picked.parsed);
+  /* 안드로이드 크롬은 continuous 모드에서 (1) e.resultIndex를 0으로 되돌려 이미 끝난
+     isFinal 결과를 다시 보내고, (2) 아주 짧은 간격으로 같은 결과를 두 번 보내기도 한다.
+     그래서 이번 인식 세션에서 처리한 위치와 마지막 발화를 기억해 중복 등록을 막는다. */
+  var DUP_WINDOW_MS = 700;              // 엔진 중복으로 보는 간격(사람이 같은 무게를 다시 부르는 정상 작업은 막지 않도록 짧게)
+  var speechGuard = { idx: 0, text: '', textAt: 0, val: null, valAt: 0 };
+
+  function resetSpeechGuard() {
+    speechGuard.idx = 0; speechGuard.text = ''; speechGuard.textAt = 0;
+    speechGuard.val = null; speechGuard.valAt = 0;
+  }
+  function normSpeak(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+
+  /* 결과 하나에서 쓸 대안 고르기: 숫자로 해석되는 첫 대안, 없으면 첫 번째 원문 */
+  function pickFromResult(res) {
+    var picked = null;
+    for (var k = 0; k < res.length; k++) {
+      var alt = res[k];
+      var t = alt && alt.transcript ? alt.transcript : '';
+      var p = P.parse(t);
+      if (p.kind !== 'none') { picked = { text: t, parsed: p }; break; }
     }
+    if (!picked) {
+      var t0 = res[0] && res[0].transcript ? res[0].transcript : '';
+      picked = { text: t0, parsed: { kind: 'none' } };
+    }
+    return picked;
+  }
+
+  function onResult(e) {
+    if (!e || !e.results) return;
+    var results = e.results;
+    if (paused) return;
+    /* 결과 버퍼가 처음부터 다시 시작됐다면(새 인식 세션·엔진 리셋) 위치 기억도 초기화 */
+    if (results.length < speechGuard.idx) speechGuard.idx = 0;
+    var start = e.resultIndex == null ? 0 : (e.resultIndex | 0);
+    if (start < 0) start = 0;
+    if (start < speechGuard.idx) start = speechGuard.idx;   // resultIndex=0 반복 전달 방어
+
+    for (var i = start; i < results.length; i++) {
+      var res = results[i];
+      if (!res || !res.isFinal) continue;   // interim은 다음 이벤트에서 final로 다시 온다
+      speechGuard.idx = i + 1;
+      var picked = pickFromResult(res);
+      if (!picked) continue;
+      var text = normSpeak(picked.text);
+      if (picked.parsed.kind === 'none' && !text) continue;
+
+      var now = Date.now();
+      /* 같은 발화가 수백 ms 안에 다시 올라온 경우(엔진 중복) */
+      if (text && text === speechGuard.text && now - speechGuard.textAt < DUP_WINDOW_MS) continue;
+      /* 발화 표기가 달라도 같은 무게가 곧바로 또 올라온 경우(대안 문장 차이) */
+      if (picked.parsed.kind === 'weight' && speechGuard.val != null &&
+          Math.abs(picked.parsed.value - speechGuard.val) < 1e-9 &&
+          now - speechGuard.valAt < DUP_WINDOW_MS) continue;
+
+      if (text) { speechGuard.text = text; speechGuard.textAt = now; }
+      if (picked.parsed.kind === 'weight') { speechGuard.val = picked.parsed.value; speechGuard.valAt = now; }
+      clearFail();
+      handleFinal(text, picked.parsed);
+      if (paused) return;   // 이 결과가 '일시정지'였으면 남은 결과는 버린다
+    }
+  }
+
+  /* 이 인스턴스로는 더 이상 아무 것도 받지 않는다(중복 이벤트·꼬인 상태 방지) */
+  function detachRec(r) {
+    if (!r) return;
+    try { r.onstart = null; r.onresult = null; r.onerror = null; r.onend = null; } catch (e) { }
+    try { r.abort(); } catch (e) { }
   }
 
   function makeRec() {
@@ -385,7 +435,7 @@
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 3;
-    r.onstart = function () { if (wantListen) setMic('listening'); };
+    r.onstart = function () { recActive = true; startFails = 0; if (wantListen) setMic('listening'); };
     r.onresult = onResult;
     r.onerror = function (ev) {
       var err = ev && ev.error ? ev.error : '';
@@ -401,11 +451,17 @@
       /* no-speech / aborted 는 조용히 넘어가고 onend에서 재시작 */
     };
     r.onend = function () {
+      /* 끝난 인스턴스의 핸들러를 먼저 떼어 낸다 — 같은 객체를 재사용하면 이전 결과가 다시 올라온다 */
+      try { r.onstart = null; r.onresult = null; r.onerror = null; r.onend = null; } catch (e) { }
+      if (rec === r) rec = null;
+      recActive = false;
       if (wantListen && !paused) {
+        /* 화면이 꺼져 있거나 앱이 뒤로 갔으면 재시작하지 않고, 돌아왔을 때 한 번만 다시 건다 */
+        if (document.hidden) return;
         clearTimeout(restartTimer);
         restartTimer = setTimeout(function () {
-          if (!wantListen || paused) return;
-          try { r.start(); } catch (e) { /* 이미 시작됨 */ }
+          if (!wantListen || paused || document.hidden) return;
+          connectRec();   // 항상 새 인스턴스로 다시 시작
         }, 260);
       } else if (!wantListen) {
         setMic(paused ? 'paused' : 'idle');
@@ -414,14 +470,40 @@
     return r;
   }
 
+  var startFails = 0;
+  function connectRec() {
+    detachRec(rec);
+    rec = null;
+    /* 새 세션은 결과 버퍼가 0부터 시작한다 — 위치만 초기화하고, 방금 처리한 발화 기억은
+       700ms 창 안에서만 남겨 두어 재시작 직후 같은 결과가 다시 오는 것도 막는다 */
+    speechGuard.idx = 0;
+    try {
+      rec = makeRec();
+      setMic('starting');
+      rec.start();
+    } catch (e) {
+      rec = null;
+      if (!wantListen || paused) return;
+      startFails++;
+      if (startFails <= 3) {
+        setMic('starting');
+        clearTimeout(restartTimer);
+        restartTimer = setTimeout(function () { if (wantListen && !paused) connectRec(); }, 400);
+      } else {
+        wantListen = false;
+        setMic('idle');
+        toast('음성인식을 시작하지 못했어요 · 직접 입력을 써 주세요', true);
+      }
+    }
+  }
+
   function startListening() {
     if (!SR) { toast('이 브라우저는 음성인식을 지원하지 않아요 · 직접 입력을 써 주세요', true); return; }
     ensureAudio();
-    if (!rec) rec = makeRec();
     wantListen = true; paused = false; denied = false;
-    setMic('starting');
+    startFails = 0;
     keepAwake();
-    try { rec.start(); } catch (e) { setMic('listening'); }
+    connectRec();
   }
 
   function pauseListening() {
@@ -429,7 +511,9 @@
     clearTimeout(restartTimer);
     releaseWake();
     playSoft();
-    try { if (rec) rec.stop(); } catch (e) { }
+    detachRec(rec);
+    rec = null;
+    recActive = false;
     setMic('paused');
   }
 
@@ -447,7 +531,10 @@
   }
   function releaseWake() { try { if (wake) wake.release(); } catch (e) { } wake = null; }
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible' && wantListen) keepAwake();
+    if (document.visibilityState !== 'visible' || !wantListen) return;
+    keepAwake();
+    /* 백그라운드에서 엔진이 끊겼으면 돌아온 시점에 새 인스턴스로 한 번만 다시 건다 */
+    if (!recActive) { clearTimeout(restartTimer); connectRec(); }
   });
 
   /* ---------------- 저장 내역 ---------------- */
@@ -883,6 +970,21 @@
     undo: undoLast,
     save: saveRecord,
     total: total,
+    /* 엔진 이벤트를 흉내 내 중복 전달 방어를 검증하기 위한 훅 */
+    feedResults: function (list, resultIndex) {
+      var results = (list || []).map(function (item) {
+        var alts = (item.alternatives || [item.transcript || '']).map(function (t) {
+          return { transcript: t, confidence: 0.9 };
+        });
+        alts.isFinal = !!item.isFinal;
+        return alts;
+      });
+      onResult({ resultIndex: resultIndex == null ? 0 : resultIndex, results: results });
+      return total();
+    },
+    resetSpeechGuard: resetSpeechGuard,
+    /* 인식 세션이 새로 시작된 상황(버퍼만 0부터) 흉내 */
+    newSpeechSession: function () { speechGuard.idx = 0; },
     records: getRecords,
     openRecords: openRecords,
     renderRecords: renderRecords,

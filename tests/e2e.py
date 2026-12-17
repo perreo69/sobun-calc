@@ -201,6 +201,94 @@ with sync_playwright() as p:
     check("새로고침 후 내역 1건", page.evaluate("window.SOBUN.records().length")==1)
     check("새로고침 후 박스 0", page.evaluate("window.SOBUN.state.boxes.length")==0)
 
+    # 14a) 안드로이드 크롬 중복 전달 방어 — 한 번 말한 숫자가 2~3번 더해지면 안 됨
+    def boxes(): return page.evaluate("window.SOBUN.state.boxes.length")
+    def tot(): return page.evaluate("window.SOBUN.total()")
+    def near(v): return abs(tot() - v) < 1e-9
+    def feed(lst, ri=0):
+        return page.evaluate("a => window.SOBUN.feedResults(a[0], a[1])", [lst, ri])
+
+    page.evaluate("window.SOBUN.resetSpeechGuard()")
+    feed([{"isFinal": True, "transcript": "이십오점사"}], 0)
+    page.wait_for_timeout(60)
+    check("음성 1회 → 1박스 25.4", boxes() == 1 and near(25.4), (boxes(), tot()))
+
+    # ① e.resultIndex=0 으로 같은 결과가 다시 올라오는 경우
+    feed([{"isFinal": True, "transcript": "이십오점사"}], 0)
+    page.wait_for_timeout(60)
+    check("같은 결과 재전달 무시", boxes() == 1 and near(25.4), (boxes(), tot()))
+
+    # ② 이미 처리한 결과가 버퍼에 남은 채 index 0부터 다시 오는 경우 — 새 결과만 반영
+    page.wait_for_timeout(800)
+    feed([{"isFinal": True, "transcript": "이십오점사"}, {"isFinal": True, "transcript": "삼십"}], 0)
+    page.wait_for_timeout(60)
+    check("누적 버퍼 재전달 → 새 결과만 1개 추가", boxes() == 2 and near(55.4), (boxes(), tot()))
+    feed([{"isFinal": True, "transcript": "이십오점사"}, {"isFinal": True, "transcript": "삼십"}], 0)
+    page.wait_for_timeout(60)
+    check("누적 버퍼 두 번째 재전달도 무시", boxes() == 2 and near(55.4), (boxes(), tot()))
+
+    # ③ 새 세션처럼 버퍼가 리셋되며 같은 발화가 곧바로 다시 오는 경우
+    page.evaluate("window.SOBUN.newSpeechSession()")
+    feed([{"isFinal": True, "transcript": "삼십"}], 0)
+    page.wait_for_timeout(60)
+    check("700ms 안 같은 발화 재전달 무시", boxes() == 2 and near(55.4), (boxes(), tot()))
+
+    # ④ 700ms가 지나면 같은 무게를 다시 부르는 정상 작업은 반영
+    page.wait_for_timeout(800)
+    page.evaluate("window.SOBUN.newSpeechSession()")
+    feed([{"isFinal": True, "transcript": "삼십"}], 0)
+    page.wait_for_timeout(60)
+    check("700ms 뒤 같은 무게는 정상 반영", boxes() == 3 and near(85.4), (boxes(), tot()))
+
+    # ⑤ 표기가 달라도 같은 무게가 한 이벤트에 두 번 오면 한 번만
+    page.evaluate("window.SOBUN.resetSpeechGuard()")
+    feed([{"isFinal": True, "transcript": "이십오점사"}, {"isFinal": True, "transcript": "25.4"}], 0)
+    page.wait_for_timeout(60)
+    check("같은 무게 두 결과 → 1개만 추가", boxes() == 4 and near(110.8), (boxes(), tot()))
+
+    # ⑥ 대안 문장(alternatives)이 여러 개여도 한 번만
+    page.wait_for_timeout(800)
+    page.evaluate("window.SOBUN.resetSpeechGuard()")
+    feed([{"isFinal": True, "alternatives": ["이십오 점 사", "25.4", "25점 4"]}], 0)
+    page.wait_for_timeout(60)
+    check("대안 여러 개 → 1개만 추가", boxes() == 5 and near(136.2), (boxes(), tot()))
+
+    # ⑦ 중간 결과(interim)는 더하지 않음
+    page.evaluate("window.SOBUN.resetSpeechGuard()")
+    feed([{"isFinal": False, "transcript": "오십"}], 0)
+    page.wait_for_timeout(60)
+    check("interim 결과는 더하지 않음", boxes() == 5 and near(136.2), (boxes(), tot()))
+
+    # ⑧ 직접 입력은 같은 값을 연달아 넣어도 그대로 반영(중복 방어는 음성 경로에만)
+    page.evaluate("window.SOBUN.addManual(30)")
+    page.evaluate("window.SOBUN.addManual(30)")
+    page.wait_for_timeout(60)
+    check("직접 입력 같은 값 2번은 2건", boxes() == 7 and near(196.2), (boxes(), tot()))
+
+    # ⑧b 실제 안드로이드 패턴: 한 발화를 세 가지 방식으로 세 번 전달해도 1건만
+    page.evaluate("window.SOBUN.resetSpeechGuard()")
+    feed([{"isFinal": True, "transcript": "십이점오"}], 0)
+    feed([{"isFinal": True, "transcript": "십이점오"}], 0)
+    page.wait_for_timeout(80)
+    feed([{"isFinal": True, "transcript": "십이점오"}, {"isFinal": True, "transcript": "십이점오"}], 0)
+    page.wait_for_timeout(80)
+    page.evaluate("window.SOBUN.newSpeechSession()")
+    feed([{"isFinal": True, "transcript": "십이점오"}], 0)
+    page.wait_for_timeout(80)
+    check("3중 전달에도 1건만 등록", boxes() == 8 and near(208.7), (boxes(), tot()))
+
+    # ⑨ 일시정지 명령 뒤 같은 이벤트에 남은 결과는 더하지 않음
+    while page.evaluate("window.SOBUN.state.boxes.length") > 0:
+        page.evaluate("window.SOBUN.undo()")
+    page.evaluate("window.SOBUN.resetSpeechGuard()")
+    feed([{"isFinal": True, "transcript": "일시정지"}, {"isFinal": True, "transcript": "사십"}], 0)
+    page.wait_for_timeout(80)
+    check("일시정지 뒤 남은 결과 무시", boxes() == 0, (boxes(), tot()))
+    check("일시정지 상태 표시", "일시정지" in page.inner_text("#micState") or "재개" in page.inner_text("#micLabel"),
+          (page.inner_text("#micState"), page.inner_text("#micLabel")))
+    page.reload(wait_until="load")
+    page.wait_for_timeout(500)
+
     # 14b) 잡담 무시 / 무음 토글 / 마이크 버튼
     page.evaluate("window.SOBUN.accept('삼겹살 좀 갖다줘')")
     page.wait_for_timeout(120)
