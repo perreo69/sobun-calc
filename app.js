@@ -307,6 +307,104 @@
     toast('마지막 항목을 지웠어요');
   }
 
+  /* ---------------- 파운드 확인 카드 ----------------
+     파운드가 인식되면 곧바로 음성을 일시정지하고, 후보 2개 + 새 숫자 입력을 띄운다.
+     고르거나 취소하면 듣던 중이었을 때만 다시 듣는다. */
+  var pound = { open: false, cands: [], raw: '', resume: false };
+
+  function lbText(lb) { return String(Math.round(Number(lb) * 100) / 100); }
+
+  /* 인식 대안들에서 서로 다른 파운드 숫자를 모아 후보 2개 만들기 */
+  function poundCandsFrom(res) {
+    var out = [];
+    for (var k = 0; k < res.length; k++) {
+      var t = res[k] && res[k].transcript ? res[k].transcript : '';
+      var p = P.parse(t);
+      if (p.kind !== 'pound') continue;
+      var lb = Math.round(p.lb * 100) / 100;
+      if (!isFinite(lb) || lb <= 0) continue;
+      if (out.indexOf(lb) < 0) out.push(lb);
+    }
+    return out;
+  }
+
+  function twoPoundCands(list) {
+    var out = list.slice(0, 2);
+    if (out.length === 1) {
+      var nb = P.poundNeighbor(out[0]);
+      if (nb != null) out.push(Math.round(nb * 100) / 100);
+    }
+    return out;
+  }
+
+  function renderPound() {
+    var chip = $('poundChip'), note = $('poundNote');
+    if (pound.resume) {
+      chip.textContent = '일시정지';
+      chip.className = 'poundChip';
+      note.textContent = '음성 인식을 일시정지했어요 · 고르면 다시 듣습니다';
+    } else {
+      chip.textContent = '확인';
+      chip.className = 'poundChip confirm';
+      note.textContent = '맞는 값을 고르거나 새 숫자를 입력하세요';
+    }
+    $('poundRaw').textContent = pound.raw ? '“' + pound.raw + '”' : '';
+    for (var i = 0; i < 2; i++) {
+      var lb = pound.cands[i];
+      var on = (typeof lb === 'number' && isFinite(lb));
+      $('poundLb' + i).textContent = on ? lbText(lb) + ' lb' : '—';
+      $('poundKg' + i).textContent = on ? fmt(P.lbToKg(lb)) + ' kg' : '—';
+      $('poundCand' + i).disabled = !on;
+    }
+  }
+
+  function openPound(cands, raw) {
+    var list = twoPoundCands(cands || []);
+    if (!list.length) return;
+    pound.open = true;
+    pound.cands = list;
+    pound.raw = raw || '';
+    if (wantListen) { pound.resume = true; pauseListening(); }
+    else { pound.resume = false; playSoft(); }
+    renderPound();
+    $('poundWrap').classList.remove('hidden');
+  }
+
+  function hidePound() {
+    pound.open = false; pound.resume = false; pound.cands = []; pound.raw = '';
+    $('poundWrap').classList.add('hidden');
+  }
+
+  /* 패널 닫기 — 듣던 중이었다면 다시 듣는다 */
+  function closePound() {
+    var resumeNow = pound.resume;
+    hidePound();
+    if (resumeNow) startListening();
+  }
+
+  function choosePound(i) {
+    if (!pound.open) return;
+    var lb = pound.cands[i];
+    if (typeof lb !== 'number' || !isFinite(lb)) return;
+    var kg = P.lbToKg(lb);
+    closePound();
+    if (tryAdd(kg, lbText(lb) + ' lb')) toast(lbText(lb) + ' lb → ' + fmt(kg) + ' kg');
+  }
+
+  function addFromPoundInput() {
+    var el = $('poundInput');
+    var raw = el.value.trim();
+    if (!raw) return;
+    var p = P.parse(raw);
+    var kg = null, label = '';
+    if (p.kind === 'pound') { kg = p.value; label = lbText(p.lb) + ' lb → '; }
+    else kg = readNum(raw);
+    if (kg == null) { toast('숫자를 입력해 주세요', true); return; }
+    el.value = '';
+    closePound();
+    if (tryAdd(kg, raw) && label) toast(label + fmt(kg) + ' kg');
+  }
+
   /* ---------------- 인식 실패 표시 ---------------- */
   function showFail(raw, msg) {
     var bar = $('lastBar');
@@ -357,6 +455,7 @@
   }
 
   function handleFinal(text, parsed) {
+    if (parsed.kind === 'pound') { openPound([parsed.lb], text); return; }
     if (parsed.kind === 'weight') { tryAdd(parsed.value, text); return; }
     if (parsed.kind === 'undo') { undoLast(); return; }
     if (parsed.kind === 'pause') { pauseListening(); toast('일시정지'); return; }
@@ -415,6 +514,16 @@
       if (picked.parsed.kind === 'none' && !text) continue;
 
       var now = Date.now();
+
+      /* 파운드: 대안들에서 서로 다른 파운드 숫자를 모아 후보 카드를 띄우고 일시정지한다 */
+      var lbCands = poundCandsFrom(res);
+      if (lbCands.length) {
+        if (text && text === speechGuard.text && now - speechGuard.textAt < DUP_WINDOW_MS) continue;
+        if (text) { speechGuard.text = text; speechGuard.textAt = now; }
+        clearFail();
+        openPound(lbCands, text);
+        return;   // 일시정지했으니 남은 결과는 버린다
+      }
       /* 같은 발화가 수백 ms 안에 다시 올라온 경우(엔진 중복) */
       if (text && text === speechGuard.text && now - speechGuard.textAt < DUP_WINDOW_MS) continue;
       /* 발화 표기가 달라도 같은 무게가 곧바로 또 올라온 경우(대안 문장 차이) */
@@ -479,6 +588,7 @@
   }
 
   var startFails = 0;
+  var fakeListen = false;   /* 검증용: 실제 마이크 없이 듣는 상태만 전환 */
   function connectRec() {
     detachRec(rec);
     rec = null;
@@ -506,6 +616,7 @@
   }
 
   function startListening() {
+    if (fakeListen) { wantListen = true; paused = false; setMic('listening'); return; }
     if (!SR) { toast('이 브라우저는 음성인식을 지원하지 않아요 · 직접 입력을 써 주세요', true); return; }
     ensureAudio();
     wantListen = true; paused = false; denied = false;
@@ -826,6 +937,7 @@
   /* ---------------- 이벤트 ---------------- */
   $('micBtn').addEventListener('click', function () {
     ensureAudio(); // 사용자 제스처에서 오디오 잠금 해제
+    if (pound.open) { hidePound(); startListening(); return; }   // 파운드 확인 중이면 닫고 다시 듣기
     if (wantListen) pauseListening();
     else startListening();
   });
@@ -836,14 +948,30 @@
   $('manualInput').addEventListener('keydown', function (e) {
     if (e.key === 'Enter') { e.preventDefault(); addManual(); }
   });
+
+  /* 파운드 확인 카드 */
+  $('poundCand0').addEventListener('click', function () { choosePound(0); });
+  $('poundCand1').addEventListener('click', function () { choosePound(1); });
+  $('poundAdd').addEventListener('click', addFromPoundInput);
+  $('poundInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); addFromPoundInput(); }
+  });
+  $('poundCancel').addEventListener('click', function () {
+    if (!pound.open) return;
+    closePound();
+    toast('파운드 입력을 넘겼어요');
+  });
   function addManual() {
     var el = $('manualInput');
     var raw = el.value.trim();
     if (!raw) return;
     var p = P.parse(raw);
-    var w = p.kind === 'weight' ? p.value : readNum(raw);
+    var w, label = '';
+    if (p.kind === 'pound') { w = p.value; label = lbText(p.lb) + ' lb → '; }
+    else if (p.kind === 'weight') w = p.value;
+    else w = readNum(raw);
     if (w == null) { toast('숫자를 입력해 주세요', true); return; }
-    if (tryAdd(w, raw)) { el.value = ''; }
+    if (tryAdd(w, raw)) { el.value = ''; if (label) toast(label + fmt(w) + ' kg'); }
   }
 
   $('boxList').addEventListener('click', function (e) {
@@ -865,6 +993,7 @@
   function resetScreen() {
     if (!hasContent()) return;
     if (!confirm('화면을 모두 초기화할까요?\n(저장 내역은 그대로 유지됩니다.)')) return;
+    hidePound();
     stopListening();
     state.name = '';
     state.base = null;
@@ -949,7 +1078,8 @@
 
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
-      if (!$('editWrap').classList.contains('hidden')) closeEdit();
+      if (pound.open) closePound();
+      else if (!$('editWrap').classList.contains('hidden')) closeEdit();
       else if (!$('recordsView').classList.contains('hidden')) { recMode = { view: 'list', id: null }; renderRecords(); closeRecords(); }
     }
   });
@@ -1032,6 +1162,12 @@
     errors: function () { return errLog.slice(); },
     startListening: startListening,
     pauseListening: pauseListening,
-    isListening: function () { return wantListen; }
+    isListening: function () { return wantListen; },
+    /* 파운드 확인 카드 검증용 */
+    fakeListening: function (on) { fakeListen = !!on; },
+    poundState: function () { return { open: pound.open, cands: pound.cands.slice(), resume: pound.resume, raw: pound.raw }; },
+    choosePound: choosePound,
+    cancelPound: function () { closePound(); },
+    lbToKg: P.lbToKg
   };
 })();

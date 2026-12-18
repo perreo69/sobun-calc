@@ -8,6 +8,24 @@
   var KOR_NUM = /^[영공일이삼사오육칠팔구십백천만]+$/;
   var KG_WORD = /^(kg|kgs|킬로|키로|킬로그램|키로그램|킬로그람|케이지|킬로가|키로가|킬로야|키로야)$/;
   var G_WORD = /^(g|그램|그람|그램이|그람이)$/;
+  var LB_WORD = /^(lb|lbs|파운드|파운드가|파운드야|파운드요|파운드로|폰드|pound|pounds)$/;
+
+  /* ---- 파운드 → kg (1 lb = 0.45359237 kg, 둘째 자리 반올림) ---- */
+  var LB_TO_KG = 0.45359237;
+  function lbToKg(lb) {
+    var v = Number(lb) * LB_TO_KG;
+    if (!isFinite(v)) return null;
+    return Math.round(v * 100) / 100;
+  }
+
+  /* 후보가 하나뿐일 때 두 번째 후보: 끝자리 .6 → .5, .5 → .6, 그 외 +0.1 lb */
+  function poundNeighbor(lb) {
+    var t = Math.round(Number(lb) * 10);
+    if (!isFinite(t)) return null;
+    var d = ((t % 10) + 10) % 10;
+    if (d === 6) return (t - 1) / 10;
+    return (t + 1) / 10;
+  }
 
   /* ---- 한글 수사 → 수 ---- */
   function koreanToNumber(s) {
@@ -35,7 +53,7 @@
   }
 
   /* ---- 발화 정규화 ---- */
-  var UNIT_ALT = '(?:킬로그램|키로그램|킬로그람|키로그람|킬로|키로|케이지|kg|그램|그람|g)';
+  var UNIT_ALT = '(?:킬로그램|키로그램|킬로그람|키로그람|킬로|키로|케이지|kg|파운드|pounds|pound|lbs|lb|그램|그람|g)';
 
   function normalize(raw) {
     var t = String(raw == null ? '' : raw).toLowerCase();
@@ -76,6 +94,7 @@
       }
       if (KG_WORD.test(p)) { items.push({ t: 'kg' }); continue; }
       if (G_WORD.test(p)) { items.push({ t: 'g' }); continue; }
+      if (LB_WORD.test(p)) { items.push({ t: 'lb' }); continue; }
       // 낱말에 붙은 수사(예: "삼겹살이십오") — 단위(십/백/천)가 든 꼬리만 인정
       var tail = p.match(/([영공일이삼사오육칠팔구십백천만]{2,})$/);
       if (tail && /[십백천만]/.test(tail[1])) {
@@ -144,10 +163,25 @@
     var items = c.items;
     var seq = mergeDecimals(items);
     var nums = seq.filter(function (x) { return x.t === 'num'; });
-    var kgIdx = -1, gIdx = -1;
+    var kgIdx = -1, gIdx = -1, lbIdx = -1;
     for (var i = 0; i < seq.length; i++) {
       if (seq[i].t === 'kg' && kgIdx < 0) kgIdx = i;
       if (seq[i].t === 'g' && gIdx < 0) gIdx = i;
+      if (seq[i].t === 'lb' && lbIdx < 0) lbIdx = i;
+    }
+
+    /* 파운드: 가장 가까운 숫자를 lb로 보고 kg으로 환산해 돌려준다 */
+    if (lbIdx >= 0 && kgIdx < 0) {
+      var lbNum = null;
+      for (var p1 = lbIdx - 1; p1 >= 0; p1--) { if (seq[p1].t === 'num') { lbNum = seq[p1]; break; } }
+      if (!lbNum) {
+        for (var p2 = lbIdx + 1; p2 < seq.length; p2++) { if (seq[p2].t === 'num') { lbNum = seq[p2]; break; } }
+      }
+      if (lbNum && isFinite(lbNum.v) && lbNum.v > 0) {
+        var lbRounded = Math.round(lbNum.v * 100) / 100;
+        return { kind: 'pound', lb: lbRounded, value: lbToKg(lbRounded) };
+      }
+      return { kind: 'none' };
     }
 
     var value = null;
@@ -195,7 +229,10 @@
     koreanToNumber: koreanToNumber,
     normalize: normalize,
     validWeight: validWeight,
-    round3: round3
+    round3: round3,
+    lbToKg: lbToKg,
+    poundNeighbor: poundNeighbor,
+    LB_TO_KG: LB_TO_KG
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

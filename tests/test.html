@@ -71,16 +71,26 @@
     ['', {kind:'none'}],
     ['그거 어디 있냐', {kind:'none'}],
     ['1번 박스 갖다줘', {kind:'none'}],
-    ['500', W(500)]
+    ['500', W(500)],
+    ['64.6 파운드', {kind:'pound', lb:64.6, value:29.3}],
+    ['1.6 파운드', {kind:'pound', lb:1.6, value:0.73}],
+    ['1.5 파운드', {kind:'pound', lb:1.5, value:0.68}],
+    ['육십사점육 파운드', {kind:'pound', lb:64.6, value:29.3}],
+    ['1.6파운드', {kind:'pound', lb:1.6, value:0.73}],
+    ['64.6lb', {kind:'pound', lb:64.6, value:29.3}],
+    ['1.6 lbs', {kind:'pound', lb:1.6, value:0.73}],
+    ['2.2 pound', {kind:'pound', lb:2.2, value:1}],
+    ['파운드', {kind:'none'}]
   ];
   var pass=0, fail=0, rows='';
   cases.forEach(function(c){
     var exp=c[1], got;
     try { got = P.parse(c[0]); } catch(e) { got = {kind:'throw', error:String(e)}; }
-    var ok = got.kind===exp.kind && (exp.kind!=='weight' || Math.abs((got.value||0)-exp.value) < 1e-9);
+    var ok = got.kind===exp.kind && (exp.kind!=='weight' || Math.abs((got.value||0)-exp.value) < 1e-9) &&
+      (exp.kind!=='pound' || (Math.abs((got.lb||0)-exp.lb) < 1e-9 && Math.abs((got.value||0)-exp.value) < 1e-9));
     if(ok) pass++; else fail++;
-    var expTxt = exp.kind==='weight' ? exp.value+' kg' : exp.kind;
-    var gotTxt = got.kind==='weight' ? got.value+' kg' : got.kind + (got.error? ' '+got.error : '');
+    var expTxt = exp.kind==='weight' ? exp.value+' kg' : exp.kind==='pound' ? exp.lb+' lb → '+exp.value+' kg' : exp.kind;
+    var gotTxt = got.kind==='weight' ? got.value+' kg' : got.kind==='pound' ? got.lb+' lb → '+got.value+' kg' : got.kind + (got.error? ' '+got.error : '');
     rows += '<tr class="'+(ok?'r-ok':'r-bad')+'"><td><code>'+String(c[0]||'""').replace(/</g,'&lt;')+'</code></td><td>'+expTxt+'</td><td>'+gotTxt+'</td><td>'+(ok?'통과':'실패')+'</td></tr>';
   });
   document.querySelector('#tbl tbody').innerHTML = rows;

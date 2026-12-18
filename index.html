@@ -66,12 +66,37 @@
     </button>
     <div class="manual">
       <div class="manualRow">
-        <input id="manualInput" type="text" inputmode="decimal" placeholder="직접 입력 (kg)" autocomplete="off" enterkeyhint="done">
+        <input id="manualInput" type="text" inputmode="decimal" placeholder="직접 입력 (kg·lb)" autocomplete="off" enterkeyhint="done">
         <button id="addBtn">추가</button>
       </div>
       <div class="micState" id="micState">마이크를 눌러 시작하세요</div>
     </div>
   </section>
+
+  <!-- 파운드 확인 (인식 즉시 일시정지 · 후보 2개 또는 새 숫자) -->
+  <div class="poundWrap hidden" id="poundWrap">
+    <div class="poundCard" role="dialog" aria-modal="true" aria-labelledby="poundTitle">
+      <div class="poundHead">
+        <span class="poundChip" id="poundChip">일시정지</span>
+        <b id="poundTitle">파운드 확인</b>
+        <span class="poundRaw" id="poundRaw"></span>
+      </div>
+      <div class="poundNote" id="poundNote">음성 인식을 일시정지했어요 · 고르면 다시 듣습니다</div>
+      <div class="poundCands">
+        <button class="poundCand" id="poundCand0" type="button">
+          <span class="pl" id="poundLb0">— lb</span><span class="pk" id="poundKg0">— kg</span>
+        </button>
+        <button class="poundCand" id="poundCand1" type="button">
+          <span class="pl" id="poundLb1">— lb</span><span class="pk" id="poundKg1">— kg</span>
+        </button>
+      </div>
+      <div class="poundManual">
+        <input id="poundInput" type="text" inputmode="decimal" placeholder="새 숫자 (kg, lb 붙이면 환산)" autocomplete="off" enterkeyhint="done">
+        <button id="poundAdd" type="button">추가</button>
+      </div>
+      <button class="poundCancel" id="poundCancel" type="button">취소</button>
+    </div>
+  </div>
 
   <section class="listWrap">
     <div class="listHead">
