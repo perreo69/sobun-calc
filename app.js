@@ -217,7 +217,8 @@
       list.innerHTML = '<div class="emptyBoxes">아직 더한 박스가 없어요.<br>음성이나 직접 입력으로 더해 주세요.</div>';
     } else {
       var html = '';
-      for (var i = 0; i < n; i++) {
+      /* 최근에 추가한 박스가 맨 위에 오도록 역순으로 그린다 (data-i는 실제 배열 인덱스 유지) */
+      for (var i = n - 1; i >= 0; i--) {
         var b = state.boxes[i];
         html += '<li class="boxRow" data-i="' + i + '">' +
           '<div class="boxNo">#' + (i + 1) + '</div>' +
@@ -229,8 +230,8 @@
       }
       list.innerHTML = html;
       if (flash) {
-        var last = list.lastElementChild;
-        if (last) last.classList.add('new');
+        var newest = list.firstElementChild;
+        if (newest) newest.classList.add('new');
       }
     }
     $('listMeta').textContent = n + '개 · ' + fmt(sum) + 'kg';
@@ -247,7 +248,14 @@
     }
 
     $('saveBtn').disabled = n === 0;
+    $('resetBtn').disabled = !hasContent();
     updateRecCount();
+  }
+
+  /* 화면에 지워야 할 값이 하나라도 있는지 (작업명·기존중량·목표중량·목표박스·박스 목록) */
+  function hasContent() {
+    return String(state.name || '').trim() !== '' || state.base != null || state.target != null ||
+      state.targetBoxes != null || state.boxes.length > 0;
   }
 
   function updateRecCount() {
@@ -515,6 +523,19 @@
     rec = null;
     recActive = false;
     setMic('paused');
+  }
+
+  /* 음성 인식을 완전히 멈춘다(일시정지가 아니라 종료) — 화면 초기화 때 사용 */
+  function stopListening() {
+    wantListen = false; paused = false;
+    clearTimeout(restartTimer);
+    releaseWake();
+    detachRec(rec);
+    rec = null;
+    recActive = false;
+    startFails = 0;
+    resetSpeechGuard();
+    setMic('idle');
   }
 
   /* ---------------- 화면 꺼짐 방지 ---------------- */
@@ -841,6 +862,25 @@
     }
   });
 
+  function resetScreen() {
+    if (!hasContent()) return;
+    if (!confirm('화면을 모두 초기화할까요?\n(저장 내역은 그대로 유지됩니다.)')) return;
+    stopListening();
+    state.name = '';
+    state.base = null;
+    state.target = null;
+    state.targetBoxes = null;
+    state.boxes = [];
+    state.last = null;
+    ['nameInput', 'baseInput', 'targetInput', 'tboxInput', 'manualInput'].forEach(function (id) {
+      $(id).value = '';
+    });
+    saveCurrent();
+    render();
+    toast('화면을 초기화했어요');
+  }
+
+  $('resetBtn').addEventListener('click', resetScreen);
   $('saveBtn').addEventListener('click', saveRecord);
   $('recordsBtn').addEventListener('click', openRecords);
   $('recordsBack').addEventListener('click', function () {

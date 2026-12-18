@@ -45,6 +45,8 @@ with sync_playwright() as p:
     check("초기 합계 0.00", txt("#totalVal") == "0.00", txt("#totalVal"))
     check("초기 남은중량 —", "—" in tile("Remain"), tile("Remain"))
     check("초기 저장 버튼 비활성", page.is_disabled("#saveBtn"))
+    check("화면 초기화 버튼 있음", page.locator("#resetBtn").count()==1 and txt("#resetBtn")=="화면 초기화", txt("#resetBtn") if page.locator("#resetBtn").count() else "none")
+    check("초기 화면 초기화 버튼 비활성", page.is_disabled("#resetBtn"))
     check("흰색 배경", page.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(255, 255, 255)",
           page.evaluate("getComputedStyle(document.body).backgroundColor"))
     check("테마 전환 버튼 없음", page.locator("#themeBtn").count() == 0)
@@ -77,6 +79,11 @@ with sync_playwright() as p:
     page.wait_for_timeout(120)
     check("'25키로 400' 더해 50.80", txt("#totalVal")=="50.80", txt("#totalVal"))
     check("박스 2개", "2개" in txt("#listMeta"), txt("#listMeta"))
+    rows = page.locator("#boxList li")
+    row_info = [(rows.nth(i).get_attribute("data-i"), rows.nth(i).inner_text().replace("\n", " ")) for i in range(rows.count())]
+    check("최신 박스가 맨 위(#2)", rows.count()==2 and rows.nth(0).get_attribute("data-i")=="1" and "#2" in rows.nth(0).inner_text(), row_info)
+    check("두 번째 행은 #1", "#1" in rows.nth(1).inner_text() and rows.nth(1).get_attribute("data-i")=="0", row_info)
+    check("최신 행 new 강조", "new" in (rows.nth(0).get_attribute("class") or ""), rows.nth(0).get_attribute("class"))
 
     # 4) 직접 입력
     page.fill("#manualInput", "12.35")
@@ -223,6 +230,9 @@ with sync_playwright() as p:
     feed([{"isFinal": True, "transcript": "이십오점사"}, {"isFinal": True, "transcript": "삼십"}], 0)
     page.wait_for_timeout(60)
     check("누적 버퍼 재전달 → 새 결과만 1개 추가", boxes() == 2 and near(55.4), (boxes(), tot()))
+    rows = page.locator("#boxList li")
+    check("추가 후 최신 박스가 맨 위", rows.count()==2 and rows.nth(0).get_attribute("data-i")=="1" and "#2" in rows.nth(0).inner_text() and "30.00" in rows.nth(0).inner_text(),
+          [(rows.nth(i).get_attribute("data-i"), rows.nth(i).inner_text().replace("\n", " ")) for i in range(rows.count())])
     feed([{"isFinal": True, "transcript": "이십오점사"}, {"isFinal": True, "transcript": "삼십"}], 0)
     page.wait_for_timeout(60)
     check("누적 버퍼 두 번째 재전달도 무시", boxes() == 2 and near(55.4), (boxes(), tot()))
@@ -309,6 +319,56 @@ with sync_playwright() as p:
         check("일시정지 상태 표시", "일시정지" in page.inner_text("#micState") or "재개" in page.inner_text("#micLabel"), (page.inner_text("#micState"), page.inner_text("#micLabel")))
     else:
         check("음성인식 미지원 안내", "지원하지 않아요" in page.inner_text("#toast"), page.inner_text("#toast"))
+
+    # 14c) 화면 초기화 (#resetBtn)
+    check("값 있을 때 화면 초기화 활성", page.is_enabled("#resetBtn"))
+    page.evaluate("window.SOBUN.addManual(12.5)")
+    page.wait_for_timeout(120)
+    check("초기화 전 박스 1개", page.evaluate("window.SOBUN.state.boxes.length")==1)
+    # 확인창에서 취소하면 아무것도 지워지지 않음
+    dlg = {}
+    def dismiss_dialog(d):
+        dlg["msg"] = d.message
+        d.dismiss()
+    page.once("dialog", dismiss_dialog)
+    page.click("#resetBtn")
+    page.wait_for_timeout(250)
+    check("초기화 확인창 문구", "화면을 모두 초기화할까요?" in dlg.get("msg", "") and "저장 내역은 그대로 유지" in dlg.get("msg", ""), dlg)
+    check("확인 취소 시 값 유지", page.input_value("#nameInput")=="돈전지 소분" and page.evaluate("window.SOBUN.state.boxes.length")==1 and abs(page.evaluate("window.SOBUN.state.base")-415)<1e-9,
+          (page.input_value("#nameInput"), page.evaluate("window.SOBUN.state.boxes.length"), page.evaluate("window.SOBUN.state.base")))
+    # 확인하면 화면 전체 초기화
+    dlg2 = {}
+    def accept_dialog(d):
+        dlg2["msg"] = d.message
+        d.accept()
+    page.once("dialog", accept_dialog)
+    page.click("#resetBtn")
+    page.wait_for_timeout(300)
+    st = page.evaluate("(() => { const s = window.SOBUN.state; return {name:s.name, base:s.base, target:s.target, targetBoxes:s.targetBoxes, boxes:s.boxes.length, last:s.last}; })()")
+    check("초기화 후 state 비움", st == {"name":"", "base":None, "target":None, "targetBoxes":None, "boxes":0, "last":None}, st)
+    check("초기화 후 입력칸 비움",
+          page.input_value("#nameInput")=="" and page.input_value("#baseInput")=="" and page.input_value("#targetInput")=="" and page.input_value("#tboxInput")=="" and page.input_value("#manualInput")=="",
+          [page.input_value("#nameInput"), page.input_value("#baseInput"), page.input_value("#targetInput"), page.input_value("#tboxInput"), page.input_value("#manualInput")])
+    check("초기화 후 합계 0.00", txt("#totalVal")=="0.00", txt("#totalVal"))
+    check("초기화 후 타일 —", "—" in tile("Remain") and "—" in tile("Target") and "—" in tile("Box"), (tile("Remain"), tile("Target"), tile("Box")))
+    check("초기화 후 목록 비움", "아직 더한 박스가 없어요" in txt("#boxList"), txt("#boxList")[:60])
+    check("초기화 후 저장 내역 유지", page.evaluate("window.SOBUN.records().length")==1, page.evaluate("window.SOBUN.records().length"))
+    check("초기화 후 화면 초기화 비활성", page.is_disabled("#resetBtn"))
+    check("초기화 후 저장 버튼 비활성", page.is_disabled("#saveBtn"))
+    check("초기화 후 음성 상태 대기", page.evaluate("window.SOBUN.isListening()") is False and "음성 시작" in page.inner_text("#micLabel"), (page.inner_text("#micLabel"), page.inner_text("#micState")))
+    cur = page.evaluate("JSON.parse(localStorage.getItem('sobun.current.v1')||'{}')")
+    check("localStorage 현재값 비움", cur.get("name")=="" and cur.get("base") is None and cur.get("boxes")==[] and cur.get("target") is None and cur.get("targetBoxes") is None, cur)
+    rec_raw = page.evaluate("JSON.parse(localStorage.getItem('sobun.records.v1')||'[]').length")
+    check("localStorage 저장 내역 1건 유지", rec_raw==1, rec_raw)
+    page.screenshot(path=os.path.join(OUT, "09-reset.png"))
+    # 초기화 상태가 새로고침 후에도 유지
+    page.reload(wait_until="load")
+    page.wait_for_timeout(500)
+    check("초기화 후 새로고침: 입력칸 비어 있음",
+          page.input_value("#nameInput")=="" and page.input_value("#baseInput")=="" and page.input_value("#targetInput")=="" and page.input_value("#tboxInput")=="",
+          [page.input_value("#nameInput"), page.input_value("#baseInput"), page.input_value("#targetInput"), page.input_value("#tboxInput")])
+    check("초기화 후 새로고침: 기록 1건 유지", page.evaluate("window.SOBUN.records().length")==1)
+    check("초기화 후 새로고침: 화면 초기화 비활성", page.is_disabled("#resetBtn"))
 
     # 15) 파서 단위 테스트 페이지
     page.goto(f"http://127.0.0.1:{PORT}/tests/test.html", wait_until="load")

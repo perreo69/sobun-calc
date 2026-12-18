@@ -290,8 +290,12 @@ input { -webkit-appearance: none; }
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
   background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, .94) 38%, var(--bg) 100%);
 }
+.bottomRow {
+  display: flex; align-items: stretch; gap: 8px;
+  width: 100%; max-width: 536px; margin: 0 auto;
+}
 .saveBtn {
-  display: block; width: 100%; max-width: 536px; margin: 0 auto;
+  display: block; flex: 1; min-width: 0;
   padding: 16px; border-radius: 15px;
   background: linear-gradient(180deg, #14a86b, #0a7f4b);
   border: 1px solid #0b8a52;
@@ -300,6 +304,14 @@ input { -webkit-appearance: none; }
 }
 .saveBtn:active { transform: translateY(1px); }
 .saveBtn[disabled] { background: var(--panel-2); border-color: var(--line); color: #9aa8b5; box-shadow: none; }
+.resetBtn {
+  flex: none; padding: 16px 14px; border-radius: 15px;
+  background: #ffffff; border: 1px solid var(--line-2);
+  color: var(--dim); font-size: 14px; font-weight: 800; letter-spacing: .01em;
+  white-space: nowrap;
+}
+.resetBtn:active { background: var(--panel-2); }
+.resetBtn[disabled] { color: #b3bfca; border-color: var(--line); }
 
 /* ---------- 시트 ---------- */
 .sheet {
