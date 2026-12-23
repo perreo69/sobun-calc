@@ -490,7 +490,7 @@
   function isBareInteger(picked) {
     return picked.parsed.kind === 'weight' &&
       Number.isInteger(picked.parsed.value) &&
-      /^[0-9０-９영공일이삼사오육칠팔구십백천만]+$/.test(picked.text);
+      /^[0-9영공일이삼사오육칠팔구십백천만]+$/.test(P.normalize(picked.text.replace(/[!?。！？]+$/, '')).trim());
   }
   function uncertainResult(res, picked) {
     if (typeof picked.confidence !== 'number' || !isFinite(picked.confidence) ||

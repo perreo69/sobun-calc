@@ -1,5 +1,5 @@
 /* 소분 중량계산기 서비스 워커 — 앱 셸 오프라인 캐시 */
-const CACHE = 'sobun-calc-v6';
+const CACHE = 'sobun-calc-v7';
 const ASSETS = [
   './',
   './index.html',

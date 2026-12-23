@@ -90,7 +90,7 @@ test('bare integer stays unregistered even after long delay; explicit integer su
   feed([a,result('칠킬로'),result('7.0')],2); assert.deepEqual(weights(),[7,7]);
 });
 test('two truncated decimal utterances never create integer boxes', ({feed,result,advance,weights}) => {
-  const a=result('8'), b=result('7');
+  const a=result('8!'), b=result('7,');
   feed([a]); advance(8000); feed([a,b],1); advance(8000); assert.deepEqual(weights(),[]);
   feed([a,b,result('8.3'),result('7.4')],2); assert.deepEqual(weights(),[8.3,7.4]);
 });
