@@ -1,6 +1,6 @@
 (function(){
 'use strict';
-const P=window.CameraWeights,$=id=>document.getElementById(id);
+const P=window.CameraWeights,M=window.CameraMotion,$=id=>document.getElementById(id);
 const DRAFT='camera-weight-test-v1',HISTORY='camera-weight-test-history-v1';
 const OCR_DIR=new URL('vendor/ocr/',location.href).href;
 let ocrMode='',ocrLastProgress=null,ocrProgressStarted=false,ocrInitializing=false;
@@ -18,6 +18,9 @@ let data=load(DRAFT,{name:'',initial:'',unit:'kg',boxes:[]}),history=load(HISTOR
 if(!Array.isArray(data.boxes))data.boxes=[];if(!Array.isArray(history))history=[];
 data.boxes=data.boxes.filter(b=>Number.isInteger(b.g)&&b.g>0&&b.g<=500000);
 let originalPhoto=null,cropping=false,cropStart=null;
+const gate=new M.Gate(),thumb=document.createElement('canvas');thumb.width=128;thumb.height=96;
+const thumbCtx=thumb.getContext('2d',{willReadFrequently:true});thumbCtx.imageSmoothingQuality='high';
+let bestCapture=null,frozenSample=null,registeredMessage='',lastGateState='';
 let camera=null,epoch=0,busy=false,timer=null,pending=null,hold=false,torch=false,workerPromise=null,worker=null,nativeDetector=null,detectorTried=false,zxingPromise=null,scripts={},lastRaw=null;
 const num=grams=>Number(grams/1000).toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:3});
 function load(k,fallback){try{return JSON.parse(localStorage.getItem(k))||fallback}catch(e){return fallback}}
@@ -75,24 +78,31 @@ function showResult(decision,ocrText){
   $('resultReason').textContent=decision.reason;
   $('rawBarcode').textContent=decision.raw.length?decision.raw.join('\n'):'바코드 없음';
   $('rawOCR').textContent=ocrText||'문자 없음';
-  $('confirmBtn').hidden=decision.kind!=='review';
+  $('confirmBtn').hidden=decision.kind!=='review';$('confirmBtn').textContent='등록';$('nextBtn').hidden=false;
   if(decision.kind==='review'){
     const same=decision.raw.some(r=>data.boxes.some(b=>b.raw?.includes(r)));
-    if(same&&!decision.unique)$('resultReason').textContent+=' · 동일 코드가 이미 있습니다. 다른 실물 박스인지 확인하세요.';
+    if(same&&!decision.unique){$('resultReason').textContent+=' · 동일 코드가 이미 있습니다. 실제로 다른 박스일 때만 등록하세요.';$('confirmBtn').textContent='다른 박스 등록';}
     pending={decision,same};
   }else pending=null;
-  $('nextBtn').textContent=camera?'다음 박스':'닫기';
+  $('nextBtn').textContent=camera?'다시 인식':'닫기';
 }
 $('confirmBtn').onclick=()=>{
-  if(!pending||busy)return;unlockSound();const {decision,same}=pending;
-  if(same&&!decision.unique&&!confirm('같은 바코드가 이미 있습니다. 실제로 다른 박스가 맞나요?'))return;
+  if(!pending||busy)return;unlockSound();const {decision}=pending;
+  // One affirmative tap after seeing the exact frozen weight. For repeated
+  // non-unique codes the visible button explicitly says "다른 박스 등록".
   if(add(decision.g,decision.bar?'바코드 확인':'OCR 확인',decision.unique,decision.raw)){
     pending=null;$('confirmBtn').hidden=true;$('resultKind').textContent='등록 완료';
-    $('resultReason').textContent='등록 완료 · 다음 박스를 비추고 다음 박스를 누르세요.';
-    status(num(decision.g)+'kg 등록 완료');
+    $('resultReason').textContent=camera?'다음 박스를 비추면 자동으로 인식합니다.':'등록 완료 · 다음 사진을 선택하세요.';
+    if(camera)registeredNext(decision.g);
+    else{status(num(decision.g)+'kg 등록 완료');hold=false;updateControls()}
   }
 };
-$('nextBtn').onclick=()=>{clearResult();hold=false;status(camera?'다음 라벨을 비춰 주세요.':'사진을 선택하거나 카메라를 시작하세요.');updateControls();if(camera&&$('auto').checked)schedule(250)};
+$('nextBtn').onclick=()=>{
+  clearResult();hold=false;
+  if(camera){gate.resetStability();bestCapture=null;resumePreview();registeredMessage='';status('다시 라벨을 비춰 주세요.');schedule(100)}
+  else status('사진을 선택하거나 카메라를 시작하세요.');
+  updateControls();
+};
 function loadScript(name,url,check){
   if(check())return Promise.resolve();
   if(scripts[name])return scripts[name];
@@ -173,19 +183,70 @@ function canvasFrom(source,sw,sh,sx=0,sy=0,cw=sw,ch=sh){
   out.width=Math.max(1,Math.round(cw*scale));out.height=Math.max(1,Math.round(ch*scale));
   const ctx=out.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,sx,sy,cw,ch,0,0,out.width,out.height);return out;
 }
-function capture(){
-  const w=$video.videoWidth,h=$video.videoHeight;if(!w||!h)return null;
-  // Match object-fit:cover preview and exclude the guide's outside region.
+function captureBounds(){
+  const w=$video.videoWidth,h=$video.videoHeight;if(!w||!h||$video.readyState<2)return null;
   const visibleRatio=$('stage').clientWidth/$('stage').clientHeight;
+  if(!visibleRatio)return null;
   let cropW=w,cropH=h;if(w/h>visibleRatio)cropW=h*visibleRatio;else cropH=w/visibleRatio;
   const cw=cropW*.98,ch=cropH*.96;
-  return canvasFrom($video,w,h,(w-cw)/2,(h-ch)/2,cw,ch);
+  return {w,h,x:(w-cw)/2,y:(h-ch)/2,cw,ch};
+}
+function capture(){
+  const b=captureBounds();return b?canvasFrom($video,b.w,b.h,b.x,b.y,b.cw,b.ch):null;
+}
+function frameSample(){
+  const b=captureBounds();if(!b)return null;
+  thumbCtx.drawImage($video,b.x,b.y,b.cw,b.ch,0,0,thumb.width,thumb.height);
+  const d=thumbCtx.getImageData(0,0,thumb.width,thumb.height).data,pixels=new Uint8Array(thumb.width*thumb.height);
+  for(let i=0,j=0;i<d.length;i+=4,j++)pixels[j]=Math.round(.299*d[i]+.587*d[i+1]+.114*d[i+2]);
+  return M.statistics(pixels,thumb.width,thumb.height);
 }
 function paint(canvas){
   $preview.width=canvas.width;$preview.height=canvas.height;$preview.getContext('2d').drawImage(canvas,0,0);
   $('cameraEmpty').hidden=true;$video.hidden=true;$preview.hidden=false;$('guide').hidden=true;
 }
-function schedule(delay=850){clearTimeout(timer);if(camera&&$('auto').checked&&!hold&&!busy)timer=setTimeout(()=>{if(camera&&!hold&&!busy){const c=capture();if(c)process(c,'live');else schedule(350)}},delay)}
+function freezePreview(canvas){
+  paint(canvas);$('freezeBadge').hidden=false;$('stage').classList.add('frozen');
+}
+function resumePreview(){
+  $('freezeBadge').hidden=true;$('stage').classList.remove('frozen');
+  if(camera){$video.hidden=false;$preview.hidden=true;$('guide').hidden=false;$('cameraEmpty').hidden=true;
+    if($video.paused)$video.play().catch(()=>{});
+  }
+}
+function registeredNext(g,duplicate=false){
+  if(!camera)return;
+  // Re-arm only after sustained departure from the accepted frame, not while
+  // the same parcel is still centered in the camera.
+  gate.block(frozenSample);bestCapture=null;frozenSample=null;hold=false;
+  registeredMessage=duplicate?'이미 등록된 박스 · 다른 박스를 비춰 주세요.':num(g)+'kg 등록 완료 · 다음 박스를 비춰 주세요.';
+  $('nextBtn').hidden=true;
+  resumePreview();status(registeredMessage);updateControls();schedule(150);
+}
+function schedule(delay=150){
+  clearTimeout(timer);
+  if(!camera||!$('auto').checked||hold||busy)return;
+  timer=setTimeout(()=>{
+    if(!camera||hold||busy||!$('auto').checked)return;
+    try{
+      const sample=frameSample();if(!sample){schedule(150);return}
+      const result=gate.observe(sample,performance.now());
+      if(result.reset)bestCapture=null;
+      if(result.take){const c=capture();if(c)bestCapture={canvas:c,sample}}
+      if(result.state==='ready'){
+        const c=bestCapture||{canvas:capture(),sample};bestCapture=null;gate.resetStability();
+        if(c.canvas){process(c.canvas,'live',c.sample);return}
+      }
+      if(lastGateState!==result.state){
+        lastGateState=result.state;
+        if(result.state==='next')status(registeredMessage||'다음 박스로 카메라를 옮겨 주세요.');
+        else if(result.state==='focus')status('라벨이 선명하게 보이도록 초점을 맞춰 주세요.');
+        else status('중량과 kg를 가운데 맞추고 잠시 멈춰 주세요.');
+      }
+      schedule(130);
+    }catch(e){bestCapture=null;gate.resetStability();status('카메라 화면을 읽지 못했습니다. 잠시 후 다시 시도합니다.',true);schedule(500)}
+  },delay);
+}
 function enhance(canvas,maxSide=2200,maxScale=2){
   // Luminance stretch + modest upscaling help cold-room labels and small type.
   const c=document.createElement('canvas'),scale=Math.min(maxScale,maxSide/Math.max(canvas.width,canvas.height));
@@ -226,10 +287,12 @@ async function scanOCR(canvas,source='photo'){
     return {out,raw};
   }catch(e){resetOCR(w);throw e}
 }
-async function process(canvas,source){
-  if(busy||hold)return;const token=epoch;busy=true;updateControls();status('바코드 · 중량 숫자 인식 중…');
+async function process(canvas,source,sample=null){
+  if(busy||hold)return;const token=epoch;busy=true;clearResult();updateControls();
+  status('화면 고정 · 바코드와 중량 인식 중…');
   let decoded={codes:[],errors:[]};let ocr={out:[],raw:''},errors=[];
   try{
+    if(source==='live'&&camera){frozenSample=sample||frameSample();freezePreview(canvas);}
     // Both run concurrently on exactly the same captured frame.
     const [barResult,ocrResult]=await Promise.allSettled([decode(canvas),scanOCR(canvas,source)]);
     if(token!==epoch)return;
@@ -239,16 +302,17 @@ async function process(canvas,source){
     else errors.push(String(ocrResult.reason?.message||'문자 인식 엔진 오류').slice(0,150));
     let d=P.reconcile(decoded.codes,ocr.out,uniqueSet());
     if(d.kind==='auto'){
-      if(add(d.g,'바코드+OCR',d.unique,d.raw)){showResult(d,ocr.raw);status(num(d.g)+'kg 자동 등록 완료 · 다음 박스를 비춰 주세요.')}
-    }else if(d.kind==='duplicate'){status(d.reason)}
+      if(add(d.g,'바코드+OCR',d.unique,d.raw)){showResult(d,ocr.raw);if(source==='live'&&camera)registeredNext(d.g);else status(num(d.g)+'kg 자동 등록 완료')}
+    }else if(d.kind==='duplicate'){if(source==='live'&&camera)registeredNext(null,true);else status(d.reason)}
     else if(d.kind==='review'||d.kind==='conflict'){
       hold=true;showResult(d,ocr.raw);status(d.reason+(errors.length?' · '+errors.join(' · '):''),d.kind==='conflict');
     }else{
       if(source==='photo'||(errors.length&&ocrResult.status==='rejected')){hold=true;showResult(d,ocr.raw)}
+      else if(camera){gate.resetStability();bestCapture=null;resumePreview();lastGateState='';}
       status(errors.length?errors.join(' · ')+' · 라벨 중량을 가까이 비춰 주세요.':'중량 숫자와 kg를 가운데 크게 비춰 주세요.',errors.length>0);
     }
-  }catch(e){if(token===epoch){hold=true;status('인식 중 오류가 발생했습니다. 다시 시도하거나 사진을 선택하세요.',true)}}
-  finally{busy=false;updateControls();if(token===epoch)schedule(500)}
+  }catch(e){if(token===epoch){hold=false;gate.resetStability();bestCapture=null;status('인식 중 오류가 발생했습니다. 다시 시도하거나 사진을 선택하세요.',true)}}
+  finally{busy=false;updateControls();if(token===epoch){if(camera&&!hold)resumePreview();schedule(300)}}
 }
 $('diagnoseBtn').onclick=async()=>{
   if(busy||camera)return;busy=true;updateControls();clearResult();status('인식 엔진을 점검하는 중…');
@@ -266,7 +330,7 @@ $('diagnoseBtn').onclick=async()=>{
   finally{busy=false;updateControls()}
 };
 function stopCamera(message='카메라를 종료했습니다.'){
-  epoch++;clearTimeout(timer);originalPhoto=null;endCrop();if(camera){camera.getTracks().forEach(t=>t.stop());camera=null}
+  epoch++;clearTimeout(timer);gate.reset();bestCapture=null;frozenSample=null;registeredMessage='';lastGateState='';$('freezeBadge').hidden=true;$('stage').classList.remove('frozen');originalPhoto=null;endCrop();if(camera){camera.getTracks().forEach(t=>t.stop());camera=null}
   $video.srcObject=null;$video.hidden=true;$preview.hidden=true;$('guide').hidden=true;$('cameraEmpty').hidden=false;
   $('torchBtn').hidden=true;torch=false;hold=false;clearResult();status(message);updateControls();
 }
@@ -275,7 +339,7 @@ $('cameraBtn').onclick=async()=>{
   if(camera){stopCamera();return}
   if(busy){status('이전 인식이 끝난 뒤 다시 시작하세요.');return}
   if(!navigator.mediaDevices?.getUserMedia){status('카메라 사용이 지원되지 않습니다. 크롬 또는 삼성인터넷에서 열거나 사진을 선택하세요.',true);return}
-  originalPhoto=null;endCrop();const token=++epoch;clearResult();hold=false;status('카메라를 연결하는 중…');$('cameraBtn').disabled=true;getOCR().catch(()=>{});getZXing().catch(()=>{});
+  originalPhoto=null;endCrop();gate.reset();bestCapture=null;frozenSample=null;registeredMessage='';lastGateState='';const token=++epoch;clearResult();hold=false;status('카메라를 연결하는 중…');$('cameraBtn').disabled=true;getOCR().catch(()=>{});getZXing().catch(()=>{});
   try{
     const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440}}});
     if(token!==epoch){stream.getTracks().forEach(t=>t.stop());return}
@@ -283,13 +347,13 @@ $('cameraBtn').onclick=async()=>{
     await $video.play();if(token!==epoch)return;
     let cap={};try{cap=camera.getVideoTracks()[0].getCapabilities?.()||{}}catch(e){}$('torchBtn').hidden=!cap.torch;
     if(cap.focusMode?.includes('continuous'))try{await camera.getVideoTracks()[0].applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}
-    status('라벨 하나를 가까이 비추고 중량과 kg가 선명하게 보이도록 맞춰 주세요.');schedule(650);
+    status('중량과 kg를 가운데 맞추고 잠시 멈춰 주세요.');schedule(500);
   }catch(e){stopCamera();status('카메라를 열 수 없습니다. 카메라 권한을 확인하거나 사진을 선택하세요.',true)}
   finally{$('cameraBtn').disabled=false;updateControls()}
 };
 $('torchBtn').onclick=async()=>{if(!camera)return;try{await camera.getVideoTracks()[0].applyConstraints({advanced:[{torch:!torch}]});torch=!torch;$('torchBtn').textContent=torch?'조명 끄기':'조명 켜기'}catch(e){status('이 기기에서는 조명 조절을 지원하지 않습니다.',true)}};
-$('captureBtn').onclick=()=>{if(!camera||busy||hold)return;clearTimeout(timer);const c=capture();if(c)process(c,'live')};
-$('auto').onchange=()=>{clearTimeout(timer);if($('auto').checked)schedule(50)};
+$('captureBtn').onclick=()=>{if(!camera||busy||hold)return;clearTimeout(timer);const sample=frameSample(),c=capture();gate.resetStability();bestCapture=null;if(c)process(c,'live',sample)};
+$('auto').onchange=()=>{clearTimeout(timer);gate.resetStability();bestCapture=null;if($('auto').checked)schedule(100)};
 $('photo').onchange=async()=>{
   unlockSound();const file=$('photo').files?.[0];$('photo').value='';if(!file||busy)return;
   if(camera)stopCamera();else{epoch++;clearResult();hold=false}
