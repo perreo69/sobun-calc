@@ -220,12 +220,35 @@
     return { kind: 'weight', value: round3(value) };
   }
 
+  /* 음성 자동등록 전용: 잡담에서 숫자만 떼어 내거나, 잘린 소수점/여러 숫자를
+     임의로 해석하지 않는다. 수동 입력용 parse()의 동작은 그대로 유지한다. */
+  function parseVoice(raw) {
+    var source = String(raw == null ? '' : raw).trim();
+    var command = source.replace(/\s+/g, '').replace(/[.!?。！？]+$/, '');
+    if (/^(일시정지|정지|멈춰|멈춤|스톱|잠깐|중지|그만|직전취소|방금취소|마지막취소|취소|지워|지우|삭제|빼줘|빼|시작|재개|계속|다시시작|다시)$/.test(command)) {
+      return detectCommand(command);
+    }
+    // 부호, 문자 연결, 기호 등이 제거되어 우연히 숫자가 되는 경우도 방지.
+    if (/[^0-9０-９a-zA-Z가-힣.·・,，\s!?。！？]/.test(source)) return { kind: 'none' };
+    var t = normalize(source.replace(/[!?。！？]+$/, '')).trim();
+    var integer = '(?:[0-9]+|[영공일이삼사오육칠팔구십백천만]+)';
+    var number = integer + '(?:\\s*\\.\\s*' + integer + ')?';
+    var kg = '(?:킬로그램|키로그램|킬로그람|키로그람|킬로|키로|케이지|kgs?|킬로가|키로가|킬로야|키로야)';
+    var gram = '(?:그램|그람|그램이|그람이|g)';
+    var lb = '(?:파운드|파운드가|파운드야|파운드요|파운드로|폰드|pounds?|lbs?)';
+    var single = new RegExp('^' + number + '(?:\\s*(?:' + kg + '|' + gram + '|' + lb + '))?$');
+    var compound = new RegExp('^' + integer + '\\s*' + kg + '\\s*' + integer + '(?:\\s*' + gram + ')?$');
+    if (!single.test(t) && !compound.test(t)) return { kind: 'none' };
+    return parse(source);
+  }
+
   function validWeight(v) {
     return typeof v === 'number' && isFinite(v) && v > 0 && v <= 500;
   }
 
   var api = {
     parse: parse,
+    parseVoice: parseVoice,
     koreanToNumber: koreanToNumber,
     normalize: normalize,
     validWeight: validWeight,

@@ -227,26 +227,26 @@ with sync_playwright() as p:
 
     # ② 이미 처리한 결과가 버퍼에 남은 채 index 0부터 다시 오는 경우 — 새 결과만 반영
     page.wait_for_timeout(800)
-    feed([{"isFinal": True, "transcript": "이십오점사"}, {"isFinal": True, "transcript": "삼십"}], 0)
+    feed([{"isFinal": True, "transcript": "이십오점사"}, {"isFinal": True, "transcript": "삼십킬로"}], 0)
     page.wait_for_timeout(60)
     check("누적 버퍼 재전달 → 새 결과만 1개 추가", boxes() == 2 and near(55.4), (boxes(), tot()))
     rows = page.locator("#boxList li")
     check("추가 후 최신 박스가 맨 위", rows.count()==2 and rows.nth(0).get_attribute("data-i")=="1" and "#2" in rows.nth(0).inner_text() and "30.00" in rows.nth(0).inner_text(),
           [(rows.nth(i).get_attribute("data-i"), rows.nth(i).inner_text().replace("\n", " ")) for i in range(rows.count())])
-    feed([{"isFinal": True, "transcript": "이십오점사"}, {"isFinal": True, "transcript": "삼십"}], 0)
+    feed([{"isFinal": True, "transcript": "이십오점사"}, {"isFinal": True, "transcript": "삼십킬로"}], 0)
     page.wait_for_timeout(60)
     check("누적 버퍼 두 번째 재전달도 무시", boxes() == 2 and near(55.4), (boxes(), tot()))
 
     # ③ 새 세션처럼 버퍼가 리셋되며 같은 발화가 곧바로 다시 오는 경우
     page.evaluate("window.SOBUN.newSpeechSession()")
-    feed([{"isFinal": True, "transcript": "삼십"}], 0)
+    feed([{"isFinal": True, "transcript": "삼십킬로"}], 0)
     page.wait_for_timeout(60)
     check("700ms 안 같은 발화 재전달 무시", boxes() == 2 and near(55.4), (boxes(), tot()))
 
     # ④ 700ms가 지나면 같은 무게를 다시 부르는 정상 작업은 반영
     page.wait_for_timeout(800)
     page.evaluate("window.SOBUN.newSpeechSession()")
-    feed([{"isFinal": True, "transcript": "삼십"}], 0)
+    feed([{"isFinal": True, "transcript": "삼십킬로"}], 0)
     page.wait_for_timeout(60)
     check("700ms 뒤 같은 무게는 정상 반영", boxes() == 3 and near(85.4), (boxes(), tot()))
 

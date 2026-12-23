@@ -319,7 +319,7 @@
     var out = [];
     for (var k = 0; k < res.length; k++) {
       var t = res[k] && res[k].transcript ? res[k].transcript : '';
-      var p = P.parse(t);
+      var p = P.parseVoice(t);
       if (p.kind !== 'pound') continue;
       var lb = Math.round(p.lb * 100) / 100;
       if (!isFinite(lb) || lb <= 0) continue;
@@ -433,7 +433,7 @@
       btn.classList.add('listening');
       label.textContent = '일시정지';
       led.classList.add('on');
-      st.textContent = '듣는 중 — 숫자만 말하세요';
+      st.textContent = '듣는 중 — 정수는 kg까지 말하세요';
     } else if (mode === 'starting') {
       btn.classList.add('listening');
       label.textContent = '연결 중';
@@ -469,6 +469,7 @@
   /* 안드로이드 크롬은 continuous 모드에서 (1) e.resultIndex를 0으로 되돌려 이미 끝난
      isFinal 결과를 다시 보내고, (2) 아주 짧은 간격으로 같은 결과를 두 번 보내기도 한다.
      그래서 이번 인식 세션에서 처리한 위치와 마지막 발화를 기억해 중복 등록을 막는다. */
+  var MIN_CONFIDENCE = 0.60;
   var DUP_WINDOW_MS = 700;              // 엔진 중복으로 보는 간격(사람이 같은 무게를 다시 부르는 정상 작업은 막지 않도록 짧게)
   var speechGuard = { idx: 0, text: '', textAt: 0, val: null, valAt: 0 };
 
@@ -478,26 +479,38 @@
   }
   function normSpeak(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
 
-  /* 결과 하나에서 쓸 대안 고르기: 숫자로 해석되는 첫 대안, 없으면 첫 번째 원문 */
+  /* 1순위만 자동 등록 후보로 사용. 잡담을 차순위 숫자로 바꾸지 않는다. */
   function pickFromResult(res) {
-    var picked = null;
-    for (var k = 0; k < res.length; k++) {
+    var alt = res[0];
+    if (!alt) return null;
+    var text = normSpeak(alt.transcript);
+    return { text: text, parsed: P.parseVoice(text), confidence: alt.confidence };
+  }
+
+  function isBareInteger(picked) {
+    return picked.parsed.kind === 'weight' &&
+      Number.isInteger(picked.parsed.value) &&
+      /^[0-9０-９영공일이삼사오육칠팔구십백천만]+$/.test(picked.text);
+  }
+  function uncertainResult(res, picked) {
+    if (typeof picked.confidence !== 'number' || !isFinite(picked.confidence) ||
+        picked.confidence < MIN_CONFIDENCE) return true;
+    if (picked.parsed.kind !== 'weight') return false;
+    for (var k = 1; k < res.length; k++) {
       var alt = res[k];
-      var t = alt && alt.transcript ? alt.transcript : '';
-      var p = P.parse(t);
-      if (p.kind !== 'none') { picked = { text: t, parsed: p }; break; }
+      if (!alt || typeof alt.confidence !== 'number' || !isFinite(alt.confidence) ||
+          alt.confidence < MIN_CONFIDENCE || picked.confidence - alt.confidence > 0.08) continue;
+      var p = P.parseVoice(alt.transcript);
+      if ((p.kind === 'weight' && Math.abs(p.value - picked.parsed.value) > 1e-9) ||
+          p.kind === 'pound') return true;
     }
-    if (!picked) {
-      var t0 = res[0] && res[0].transcript ? res[0].transcript : '';
-      picked = { text: t0, parsed: { kind: 'none' } };
-    }
-    return picked;
+    return false;
   }
 
   function onResult(e) {
     if (!e || !e.results) return;
     var results = e.results;
-    if (paused) return;
+    if (paused || pound.open) return;
     /* 결과 버퍼가 처음부터 다시 시작됐다면(새 인식 세션·엔진 리셋) 위치 기억도 초기화 */
     if (results.length < speechGuard.idx) speechGuard.idx = 0;
     var start = e.resultIndex == null ? 0 : (e.resultIndex | 0);
@@ -515,25 +528,37 @@
 
       var now = Date.now();
 
-      /* 파운드: 대안들에서 서로 다른 파운드 숫자를 모아 후보 카드를 띄우고 일시정지한다 */
-      var lbCands = poundCandsFrom(res);
-      if (lbCands.length) {
-        if (text && text === speechGuard.text && now - speechGuard.textAt < DUP_WINDOW_MS) continue;
-        if (text) { speechGuard.text = text; speechGuard.textAt = now; }
-        clearFail();
-        openPound(lbCands, text);
-        return;   // 일시정지했으니 남은 결과는 버린다
-      }
-      /* 같은 발화가 수백 ms 안에 다시 올라온 경우(엔진 중복) */
+      /* 같은 발화 또는 같은 값의 짧은 재전달 방어 */
       if (text && text === speechGuard.text && now - speechGuard.textAt < DUP_WINDOW_MS) continue;
-      /* 발화 표기가 달라도 같은 무게가 곧바로 또 올라온 경우(대안 문장 차이) */
       if (picked.parsed.kind === 'weight' && speechGuard.val != null &&
           Math.abs(picked.parsed.value - speechGuard.val) < 1e-9 &&
           now - speechGuard.valAt < DUP_WINDOW_MS) continue;
 
+      if (picked.parsed.kind === 'none') {
+        handleFinal(text, picked.parsed);
+        continue;
+      }
+      if (picked.parsed.kind !== 'pound' && uncertainResult(res, picked)) {
+        showFail(text, '인식 불확실 · 다시 말하세요');
+        playErr();
+        continue;
+      }
+
+      // 단위 없는 정수는 소수 발화의 앞부분과 구별할 수 없다.
+      // 몇 초가 지나도 정수로 임의 등록하지 않는다. 정수는 단위/소수점까지 말한다.
+      if (isBareInteger(picked) && P.validWeight(picked.parsed.value)) {
+        showFail(text, '중량을 끝까지 다시 말하세요');
+        continue;
+      }
       if (text) { speechGuard.text = text; speechGuard.textAt = now; }
       if (picked.parsed.kind === 'weight') { speechGuard.val = picked.parsed.value; speechGuard.valAt = now; }
       clearFail();
+
+      /* 파운드는 1순위가 파운드일 때만 기존 확인 카드 표시 */
+      if (picked.parsed.kind === 'pound') {
+        openPound(poundCandsFrom(res), text);
+        return;
+      }
       handleFinal(text, picked.parsed);
       if (paused) return;   // 이 결과가 '일시정지'였으면 남은 결과는 버린다
     }
@@ -550,11 +575,14 @@
     var r = new SR();
     r.lang = 'ko-KR';
     r.continuous = true;
-    r.interimResults = true;
+    r.interimResults = false;
     r.maxAlternatives = 3;
-    r.onstart = function () { recActive = true; startFails = 0; if (wantListen) setMic('listening'); };
-    r.onresult = onResult;
+    r.onstart = function () { if (rec !== r) return; recActive = true; startFails = 0; if (wantListen) setMic('listening'); };
+    r.onresult = function (e) {
+      if (rec === r && wantListen && !paused && !document.hidden) onResult(e);
+    };
     r.onerror = function (ev) {
+      if (rec !== r) return;
       var err = ev && ev.error ? ev.error : '';
       if (err === 'not-allowed' || err === 'service-not-allowed') {
         denied = true; wantListen = false;
@@ -568,6 +596,7 @@
       /* no-speech / aborted 는 조용히 넘어가고 onend에서 재시작 */
     };
     r.onend = function () {
+      if (rec !== r) return;
       /* 끝난 인스턴스의 핸들러를 먼저 떼어 낸다 — 같은 객체를 재사용하면 이전 결과가 다시 올라온다 */
       try { r.onstart = null; r.onresult = null; r.onerror = null; r.onend = null; } catch (e) { }
       if (rec === r) rec = null;
@@ -1128,7 +1157,7 @@
     state: state,
     parse: P.parse,
     accept: function (text) {
-      var p = P.parse(text);
+      var p = P.parseVoice(text);
       clearFail();
       handleFinal(String(text), p);
       return p;
@@ -1144,7 +1173,7 @@
     feedResults: function (list, resultIndex) {
       var results = (list || []).map(function (item) {
         var alts = (item.alternatives || [item.transcript || '']).map(function (t) {
-          return { transcript: t, confidence: 0.9 };
+          return typeof t === 'object' ? t : { transcript: t, confidence: item.confidence == null ? 0.9 : item.confidence };
         });
         alts.isFinal = !!item.isFinal;
         return alts;
