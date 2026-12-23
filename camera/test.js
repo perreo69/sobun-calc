@@ -27,3 +27,8 @@ assert.equal(p.grams(500.1),null);
 const tsv='level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n5\t1\t1\t1\t1\t1\t100\t103\t58\t28\t97\t6.4\n5\t1\t2\t1\t1\t1\t174\t101\t27\t28\t94\tKg';
 assert.equal(p.parseOCR('6.4\n\nKg',tsv)[0].g,6400);
 console.log('22 camera recognition and dedup regression assertions passed');
+
+const splitTsv='level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n5\t1\t1\t1\t17\t3\t380\t1013\t30\t46\t96\t6\n5\t1\t1\t1\t17\t4\t426\t1050\t9\t9\t47\t.\n5\t1\t1\t1\t17\t5\t449\t1014\t29\t44\t96\t4\n5\t1\t1\t1\t17\t6\t543\t1037\t42\t28\t95\tKg';
+assert.deepEqual(p.parseOCR('6 . 4 Kg',splitTsv,28).map(x=>x.g),[6400]);
+assert.equal(p.reconcile([],p.parseOCR('6 . 4 Kg',splitTsv,28)).g,6400);
+console.log('Split decimal regression passed');

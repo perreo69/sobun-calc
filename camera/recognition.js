@@ -50,7 +50,7 @@ function parseOCR(text,tsv='',overall=0){
   for(const m of x.matchAll(re))add(num(m[1]),overall);
   // Sparse OCR often splits “9.4” and “Kg” as separate lines even on the same row.
   const words=String(tsv||'').split(/\r?\n/).slice(1).map(l=>{
-    const a=l.split('\t');return{level:a[0],x:+a[6],y:+a[7],w:+a[8],h:+a[9],conf:+a[10],s:a.slice(11).join('\t').trim().normalize('NFKC')}
+    const a=l.split('\t');return{level:a[0],line:a.slice(1,5).join(':'),x:+a[6],y:+a[7],w:+a[8],h:+a[9],conf:+a[10],s:a.slice(11).join('\t').trim().normalize('NFKC')}
   }).filter(w=>w.level==='5'&&w.s&&w.w>0&&w.h>0);
   const units=words.filter(w=>/^(?:kg|킬로그램|킬로|키로)[.,]?$/i.test(w.s));
   for(const unit of units){
@@ -58,7 +58,23 @@ function parseOCR(text,tsv='',overall=0){
       const gap=unit.x-(w.x+w.w);const cy=Math.abs((w.y+w.h/2)-(unit.y+unit.h/2));
       return w!==unit&&gap>=-Math.max(w.h,unit.h)*.25&&gap<=Math.max(35,Math.max(w.h,unit.h)*7)&&cy<=Math.max(w.h,unit.h)*.65&&num(w.s)!==null;
     }).sort((a,b)=>Math.abs(unit.x-a.x-a.w)-Math.abs(unit.x-b.x-b.w));
-    if(nearby.length){const n=nearby[0];add(num(n.s),Math.min(n.conf,unit.conf));}
+    if(nearby.length){
+      const n=nearby[0];
+      // Tesseract sometimes emits 6, '.', 4 as three words. Reconstruct the
+      // decimal before considering the nearest integer, or 6.4 becomes 4.
+      const before=words.filter(w=>w.line===n.line&&w.x<n.x)
+        .sort((a,b)=>b.x-a.x);
+      const close=(a,b)=>b.x-a.x-a.w>=-Math.max(a.h,b.h)*.25&&b.x-a.x-a.w<=Math.max(a.h,b.h)*1.25;
+      const prev=before[0],first=before[1];let combined=null,confidence=Math.min(n.conf,unit.conf);
+      if(/^\d{1,3}$/.test(n.s)&&prev&&close(prev,n)){
+        if(/^[.,]$/.test(prev.s)&&first&&/^\d{1,3}$/.test(first.s)&&close(first,prev)){
+          combined=num(first.s+prev.s+n.s);confidence=Math.min(confidence,prev.conf,first.conf);
+        }else if(/^\d{1,3}[.,]$/.test(prev.s)){
+          combined=num(prev.s+n.s);confidence=Math.min(confidence,prev.conf);
+        }
+      }
+      add(combined??num(n.s),confidence);
+    }
   }
   // OCR may split kg directly from a neighboring unit across new lines.
   // Only allow exact line-pair with decimals and an isolated kg token, for review (not automatic).

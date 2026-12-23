@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f5f7f9">
 <title>카메라 중량계산기</title>
-<link rel="stylesheet" href="camera.css?v=1">
+<link rel="stylesheet" href="camera.css?v=2">
 </head>
 <body>
 <main>
@@ -24,7 +24,7 @@
 <div id="stage" class="stage">
 <video id="video" playsinline muted hidden></video>
 <canvas id="preview" hidden></canvas><div id="cropRect" class="cropRect" hidden></div>
-<div id="cameraEmpty" class="empty"><span class="cameraIcon" aria-hidden="true">📷</span><b>박스 라벨을 한 장씩 비춰 주세요</b><span>바코드와 중량 숫자가 모두 보이게</span></div>
+<div id="cameraEmpty" class="empty"><span class="cameraIcon" aria-hidden="true">📷</span><b>박스 라벨을 한 장씩 비춰 주세요</b><span>중량과 kg가 선명하게 보이도록 가까이</span></div>
 <div id="guide" class="guide" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 </div>
 <div id="scanStatus" class="status" role="status" aria-live="polite">카메라를 시작하거나 사진을 선택하세요.</div>
@@ -32,6 +32,7 @@
 <button id="cameraBtn" class="primary" type="button">카메라 시작</button>
 <button id="captureBtn" type="button" disabled>지금 인식</button>
 <label class="button" for="photo">사진 선택</label><input id="photo" type="file" accept="image/*" hidden>
+<button id="diagnoseBtn" type="button">인식 점검</button>
 <button id="torchBtn" type="button" hidden>조명 켜기</button>
 <button id="cropBtn" type="button" hidden>사진에서 라벨 선택</button><button id="wholeBtn" type="button" hidden>전체 사진</button>
 </div>
@@ -52,9 +53,9 @@
 <div id="list"><p class="muted emptyList">등록된 박스가 없습니다.</p></div>
 </section>
 <div class="bottom"><button id="reset" type="button" class="outline">화면 초기화</button><button id="save" type="button" class="primary">집계 완료 저장</button></div>
-<p class="foot">기존 계산기·ERP와 별도 저장됩니다. 최초 인식 엔진 준비에는 인터넷 연결이 필요합니다.</p>
+<p class="foot">기존 계산기·ERP와 별도 저장됩니다. 중량이 등록되면 확인음이 울립니다. 최초 인식 엔진 준비에는 인터넷 연결이 필요합니다.</p>
 </main>
 <dialog id="historyDialog"><div class="sectionHead"><h2>저장 내역</h2><button id="historyClose" type="button">닫기</button></div><div id="savedList"></div></dialog>
-<script src="recognition.js?v=1"></script>
-<script src="camera.js?v=1"></script>
+<script src="recognition.js?v=2"></script>
+<script src="camera.js?v=2"></script>
 </body></html>
