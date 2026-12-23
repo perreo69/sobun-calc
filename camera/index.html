@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f7f9">
+<title>카메라 중량계산기</title>
+<link rel="stylesheet" href="camera.css?v=1">
+</head>
+<body>
+<main>
+<header><div><h1>카메라 중량계산기</h1><p>원료육 라벨 인식 테스트</p></div><button id="historyOpen" type="button" class="outline">저장 내역</button></header>
+<section class="card setup">
+<label>작업명 / 품목<input id="job" type="text" placeholder="예: 갈비삼겹 사용량" autocomplete="off"></label>
+<div class="baseRow"><label>입고·기존 중량<input id="initial" type="number" min="0" step="0.001" inputmode="decimal" placeholder="입력"></label><label class="unit">단위<select id="unit"><option value="kg">kg</option><option value="t">톤</option></select></label></div>
+<div class="summary">
+<div class="mainMetric"><span>사용량</span><strong id="used">0.00<small> kg</small></strong></div>
+<div><span>남은 중량</span><strong id="remaining">—</strong></div>
+<div><span>사용 박스</span><strong id="count">0<small> 개</small></strong></div>
+</div>
+</section>
+<section class="card scan">
+<div class="sectionHead"><h2>라벨 인식</h2><label class="switch"><input id="auto" type="checkbox" checked> 연속 인식</label></div>
+<div id="stage" class="stage">
+<video id="video" playsinline muted hidden></video>
+<canvas id="preview" hidden></canvas><div id="cropRect" class="cropRect" hidden></div>
+<div id="cameraEmpty" class="empty"><span class="cameraIcon" aria-hidden="true">📷</span><b>박스 라벨을 한 장씩 비춰 주세요</b><span>바코드와 중량 숫자가 모두 보이게</span></div>
+<div id="guide" class="guide" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+</div>
+<div id="scanStatus" class="status" role="status" aria-live="polite">카메라를 시작하거나 사진을 선택하세요.</div>
+<div class="scanActions">
+<button id="cameraBtn" class="primary" type="button">카메라 시작</button>
+<button id="captureBtn" type="button" disabled>지금 인식</button>
+<label class="button" for="photo">사진 선택</label><input id="photo" type="file" accept="image/*" hidden>
+<button id="torchBtn" type="button" hidden>조명 켜기</button>
+<button id="cropBtn" type="button" hidden>사진에서 라벨 선택</button><button id="wholeBtn" type="button" hidden>전체 사진</button>
+</div>
+<div id="result" class="result" hidden>
+<div class="resultHead"><span id="resultKind" class="tag"></span><strong id="resultWeight">—</strong></div>
+<div class="compare"><div><span>바코드</span><b id="barcodeVal">—</b></div><div><span>문자(OCR)</span><b id="ocrVal">—</b></div></div>
+<p id="resultReason" class="reason"></p>
+<div class="resultActions"><button id="confirmBtn" class="primary" type="button" hidden>확인 후 등록</button><button id="nextBtn" type="button">다음 박스</button></div>
+<details id="resultDetails"><summary>인식 원문 확인</summary><p id="rawBarcode"></p><pre id="rawOCR"></pre></details>
+</div>
+</section>
+<section class="card manual">
+<h2>직접 입력</h2>
+<form id="manualForm"><input id="manualWeight" type="number" step="0.001" min="0.001" max="500" inputmode="decimal" placeholder="중량 (kg)" aria-label="중량 kg" required><button type="submit">추가</button></form>
+</section>
+<section class="card history">
+<div class="sectionHead"><h2>박스 기록</h2><span id="listMeta" class="muted">0개 · 0.00kg</span></div>
+<div id="list"><p class="muted emptyList">등록된 박스가 없습니다.</p></div>
+</section>
+<div class="bottom"><button id="reset" type="button" class="outline">화면 초기화</button><button id="save" type="button" class="primary">집계 완료 저장</button></div>
+<p class="foot">기존 계산기·ERP와 별도 저장됩니다. 최초 인식 엔진 준비에는 인터넷 연결이 필요합니다.</p>
+</main>
+<dialog id="historyDialog"><div class="sectionHead"><h2>저장 내역</h2><button id="historyClose" type="button">닫기</button></div><div id="savedList"></div></dialog>
+<script src="recognition.js?v=1"></script>
+<script src="camera.js?v=1"></script>
+</body></html>
