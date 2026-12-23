@@ -3,10 +3,11 @@
 const P=window.CameraWeights,M=window.CameraMotion,$=id=>document.getElementById(id);
 const DRAFT='camera-weight-test-v1',HISTORY='camera-weight-test-history-v1';
 const OCR_DIR=new URL('vendor/ocr/',location.href).href;
+const BARCODE_DIR=new URL('vendor/barcode/',location.href).href;
 let ocrMode='',ocrLastProgress=null,ocrProgressStarted=false,ocrInitializing=false;
 const simdSupported=()=>{try{return WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]))}catch(e){return false}};
 function ocrStatus(m){
-  if(m.status==='recognizing text'){ocrProgressStarted=true;ocrLastProgress=Math.round((m.progress||0)*100);if(busy)status('중량 문자 분석 중 '+ocrLastProgress+'% ('+ocrMode+')')}
+  if(m.status==='recognizing text'){ocrProgressStarted=true;ocrLastProgress=Math.round((m.progress||0)*100);if(busy)status('kg · lb 중량 인식 중 '+ocrLastProgress+'% ('+ocrMode+')')}
   else if(busy&&ocrInitializing){const label={'loading tesseract core':'엔진 로딩','initializing tesseract':'엔진 초기화','loading language traineddata':'언어 모델 준비','initializing api':'문자 인식 초기화'}[m.status];if(label)status(label+' '+Math.round((m.progress||0)*100)+'%')}
 }
 let audioContext=null;
@@ -70,11 +71,12 @@ function updateControls(){
 }
 function clearResult(){pending=null;$('result').hidden=true}
 function showResult(decision,ocrText){
-  lastRaw=decision;const box=$('result');box.hidden=false;box.classList.toggle('conflict',decision.kind==='conflict');
+  lastRaw=decision;const box=$('result');box.hidden=false;box.classList.toggle('conflict',decision.kind==='conflict'||!!decision.warning);
   $('resultKind').textContent={auto:'자동 등록 완료',review:'등록 확인 필요',conflict:'인식 불일치',duplicate:'중복 차단',none:'인식 실패'}[decision.kind]||'인식 확인';
   $('resultWeight').textContent=decision.g!=null?num(decision.g)+' kg':'—';
   $('barcodeVal').textContent=decision.bar?num(decision.bar.g)+' kg':decision.raw.length?'코드만 인식':'미인식';
   $('ocrVal').textContent=decision.ocr.length?decision.ocr.map(g=>num(g)+' kg').join(' / '):'미인식';
+  $('lbVal').textContent=decision.lb?.length?decision.lb.map(w=>w.value.toLocaleString('ko-KR',{maximumFractionDigits:3})+' lb\n'+num(w.g)+' kg').join(' / '):'미인식';
   $('resultReason').textContent=decision.reason;
   $('rawBarcode').textContent=decision.raw.length?decision.raw.join('\n'):'바코드 없음';
   $('rawOCR').textContent=ocrText||'문자 없음';
@@ -90,7 +92,7 @@ $('confirmBtn').onclick=()=>{
   if(!pending||busy)return;unlockSound();const {decision}=pending;
   // One affirmative tap after seeing the exact frozen weight. For repeated
   // non-unique codes the visible button explicitly says "다른 박스 등록".
-  if(add(decision.g,decision.bar?'바코드 확인':'OCR 확인',decision.unique,decision.raw)){
+  if(add(decision.g,decision.bar?'바코드 확인':decision.source==='lb'?'lb 환산 확인':'kg 문자 확인',decision.unique,decision.raw)){
     pending=null;$('confirmBtn').hidden=true;$('resultKind').textContent='등록 완료';
     $('resultReason').textContent=camera?'다음 박스를 비추면 자동으로 인식합니다.':'등록 완료 · 다음 사진을 선택하세요.';
     if(camera)registeredNext(decision.g);
@@ -152,9 +154,9 @@ function rasterBytes(canvas){
   if(!bytes.length)throw Error('빈 카메라 영상');
   return bytes;
 }
-async function recognizeRaster(w,canvas,mode,limit=25000){
+async function recognizeRaster(w,canvas,mode,limit=25000,whitelist=''){
   ocrProgressStarted=false;ocrLastProgress=null;
-  await deadline(w.setParameters({tessedit_pageseg_mode:String(mode),user_defined_dpi:'300'}),6000,'문자 인식 설정 시간 초과');
+  await deadline(w.setParameters({tessedit_pageseg_mode:String(mode),user_defined_dpi:'300',tessedit_char_whitelist:whitelist}),6000,'문자 인식 설정 시간 초과');
   if(busy)status('중량 이미지 변환 중… ('+canvas.width+'×'+canvas.height+')');
   const payload=rasterBytes(canvas);
   if(busy)status('중량 문자 분석 시작 ('+ocrMode+' 엔진)');
@@ -163,20 +165,45 @@ async function recognizeRaster(w,canvas,mode,limit=25000){
 }
 async function getZXing(){
   if(!zxingPromise)zxingPromise=(async()=>{
-    await loadScript('바코드','https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js',()=>!!window.ZXingBrowser?.BrowserMultiFormatReader);
-    return new window.ZXingBrowser.BrowserMultiFormatReader();
+    await loadScript('바코드',BARCODE_DIR+'zxing-browser.min.js',()=>!!window.ZXingBrowser?.BrowserMultiFormatReader);
+    const Z=window.ZXingBrowser,F=Z.BarcodeFormat;
+    // ZXing DecodeHintType POSSIBLE_FORMATS=2, TRY_HARDER=3.
+    return new Z.BrowserMultiFormatReader(new Map([[2,[F.CODE_128,F.CODE_39,F.ITF,F.EAN_13,F.EAN_8,F.QR_CODE,F.DATA_MATRIX]],[3,true]]));
   })().catch(e=>{zxingPromise=null;throw e});
   return zxingPromise;
 }
-async function decode(canvas){
-  let codes=[],errors=[];
-  if(!detectorTried){detectorTried=true;try{if('BarcodeDetector'in window){const supported=await deadline(BarcodeDetector.getSupportedFormats(),2500,'바코드 준비 시간 초과');const formats=['code_128','code_39','itf','ean_13','ean_8','qr_code','data_matrix'].filter(f=>supported.includes(f));if(formats.length)nativeDetector=new BarcodeDetector({formats})}}catch(e){}}
-  if(nativeDetector)try{codes=(await deadline(nativeDetector.detect(canvas),2500,'바코드 인식 시간 초과')).map(x=>x.rawValue).filter(Boolean)}catch(e){errors.push('기본 바코드 인식 실패')}
-  if(!codes.some(P.parseGs1)){
-    try{const reader=await deadline(getZXing(),3500,'보조 바코드 엔진 준비 시간 초과');const r=reader.decodeFromCanvas(canvas);const code=r?.getText?.();if(code)codes.push(code)}
-    catch(e){if(/다운로드|로딩 시간|초기화|준비 시간/.test(String(e.message))&&!codes.length)errors.push('바코드 보조 엔진 준비 중')}
+async function nativeDecode(canvas){
+  if(!detectorTried){detectorTried=true;try{if('BarcodeDetector'in window){const supported=await deadline(BarcodeDetector.getSupportedFormats(),1500,'바코드 준비 시간 초과');const formats=['code_128','code_39','itf','ean_13','ean_8','qr_code','data_matrix'].filter(f=>supported.includes(f));if(formats.length)nativeDetector=new BarcodeDetector({formats})}}catch(e){}}
+  return nativeDetector?(await deadline(nativeDetector.detect(canvas),1800,'기본 바코드 인식 시간 초과')).map(x=>x.rawValue).filter(Boolean):[];
+}
+function rotate90(canvas){
+  const out=document.createElement('canvas');out.width=canvas.height;out.height=canvas.width;
+  const ctx=out.getContext('2d',{willReadFrequently:true});ctx.translate(out.width/2,out.height/2);ctx.rotate(Math.PI/2);ctx.drawImage(canvas,-canvas.width/2,-canvas.height/2);return out;
+}
+async function localDecode(canvas){
+  const reader=await deadline(getZXing(),4500,'바코드 엔진 준비 시간 초과'),codes=[],start=performance.now();
+  // Separate crop searches recover a barcode even if the center of the
+  // full image is text, a shadow, or a second non-weight barcode.
+  const attempts=[
+    ()=>canvas,
+    ()=>region(canvas,.04,.23,.92,.48),
+    ()=>region(canvas,.02,.02,.96,.46),
+    ()=>region(canvas,.02,.50,.96,.48),
+    ()=>rotate90(region(canvas,.53,.04,.45,.92)),
+    ()=>enhance(region(canvas,.02,.06,.96,.44),2000,1.6)
+  ];
+  for(const image of attempts){
+    if(performance.now()-start>1400)break;
+    try{const r=reader.decodeFromCanvas(image());const code=r?.getText?.();if(code&&!codes.includes(code))codes.push(code)}catch(e){}
+    if(codes.some(P.parseGs1))break;
+    await new Promise(resolve=>setTimeout(resolve,0));
   }
-  return {codes:[...new Set(codes)],errors};
+  return codes;
+}
+async function decode(canvas){
+  const [native,local]=await Promise.allSettled([nativeDecode(canvas),localDecode(canvas)]);
+  const codes=[...new Set([...(native.status==='fulfilled'?native.value:[]),...(local.status==='fulfilled'?local.value:[])])];
+  return {codes,errors:!codes.length&&local.status==='rejected'?['바코드 보조 엔진 준비 실패']:[]};
 }
 function canvasFrom(source,sw,sh,sx=0,sy=0,cw=sw,ch=sh){
   const out=document.createElement('canvas');const scale=Math.min(1,2200/Math.max(cw,ch));
@@ -260,15 +287,34 @@ function enhance(canvas,maxSide=2200,maxScale=2){
   if(hi-low>15){const ratio=255/(hi-low);for(let i=0;i<d.length;i+=4){const l=Math.max(0,Math.min(255,(d[i]-low)*ratio));d[i]=d[i+1]=d[i+2]=l}}
   ctx.putImageData(im,0,0);return c;
 }
+function scaleColor(canvas,maxSide=2400,maxScale=2.3){const c=document.createElement('canvas'),s=Math.min(maxScale,maxSide/Math.max(canvas.width,canvas.height));c.width=Math.round(canvas.width*s);c.height=Math.round(canvas.height*s);const ctx=c.getContext('2d',{willReadFrequently:true});ctx.imageSmoothingQuality='high';ctx.drawImage(canvas,0,0,c.width,c.height);return c}
 function region(canvas,x,y,w,h){return canvasFrom(canvas,canvas.width,canvas.height,canvas.width*x,canvas.height*y,canvas.width*w,canvas.height*h)}
+function companionCrop(image,tsv,unit){
+  const words=String(tsv||'').split(/\r?\n/).slice(1).map(line=>{const a=line.split('\t');return {level:a[0],x:+a[6],y:+a[7],w:+a[8],h:+a[9],text:a.slice(11).join('\t')} }).filter(w=>w.level==='5'&&w.w>0&&w.h>0);
+  const marker=unit==='kg'?/kg/i:/(?:lb|1b|ib)/i;
+  for(const anchor of words.filter(w=>marker.test(w.text))){
+    const other=words.filter(w=>{
+      const delta=unit==='kg'?w.x-(anchor.x+anchor.w):anchor.x-(w.x+w.w);
+      return delta>=-anchor.h*.25&&delta<=anchor.h*8&&Math.abs(w.y+w.h/2-anchor.y-anchor.h/2)<anchor.h*.75&&/\d{1,4}[.,]\d{1,4}/.test(w.text)&&!marker.test(w.text);
+    }).sort((a,b)=>Math.abs(a.x-anchor.x)-Math.abs(b.x-anchor.x))[0];
+    if(!other)continue;
+    const x=Math.max(0,other.x-other.h*.17),y=Math.max(0,other.y-other.h*.15);
+    const x2=Math.min(image.width,other.x+other.w+other.h*.7),y2=Math.min(image.height,other.y+other.h*1.20);
+    if(x2-x<20||y2-y<10)continue;
+    const cut=canvasFrom(image,image.width,image.height,x,y,x2-x,y2-y);
+    return enhance(cut,1500,4);
+  }
+  return null;
+}
 async function scanOCR(canvas,source='photo'){
-  const w=await getOCR();let out=[],raw='';
-  // Fast on the live central weight row; use broad and larger label searches
-  // only when an explicit kg value is still missing.
+  const w=await getOCR();let out=[],raw='',targeted=false;
+  // Each OCR pass independently extracts both printed kg and lb. A second
+  // pass can recover the other unit even when the first found one.
   const attempts=source==='live'?[
     {mode:6,image:()=>enhance(region(canvas,.025,.26,.95,.48),1250,1.5)},
     {mode:6,image:()=>enhance(canvas,1650,1.5)},
-    {mode:11,image:()=>enhance(canvas,2200,2)},
+    {mode:11,image:()=>enhance(canvas,2400,2.3)},
+    {mode:11,image:()=>scaleColor(canvas,2400,2.3)},
     {mode:6,image:()=>enhance(region(canvas,.06,.12,.88,.52),1900,2)}
   ]:[
     {mode:6,image:()=>enhance(canvas,2000,2)},
@@ -277,39 +323,64 @@ async function scanOCR(canvas,source='photo'){
     {mode:6,image:()=>enhance(region(canvas,.025,.48,.95,.48),2200,2)}
   ];
   try{
-    for(const attempt of attempts){
-      const r=await recognizeRaster(w,attempt.image(),attempt.mode);
+    for(const [i,attempt] of attempts.entries()){
+      const image=attempt.image();const r=await recognizeRaster(w,image,attempt.mode);
       const d=r.data||{};raw+=(raw?'\n——\n':'')+(d.text||'');
       const found=P.parseOCR(d.text,d.tsv,d.confidence);
-      for(const f of found){const prior=out.find(x=>x.g===f.g);if(prior)prior.confidence=Math.max(prior.confidence,f.confidence);else out.push(f)}
-      if(out.length)break;
+      for(const f of found){const prior=out.find(x=>x.g===f.g&&x.unit===f.unit);if(prior){prior.confidence=Math.max(prior.confidence,f.confidence);prior.votes=(prior.votes||1)+1}else out.push({...f,votes:1})}
+      let hasKg=out.some(x=>x.unit==='kg'),hasLb=out.some(x=>x.unit==='lb');
+      if(hasKg&&hasLb&&out.some(k=>k.unit==='kg'&&out.some(l=>l.unit==='lb'&&P.agrees(k,l))))break;
+      // An adjacent decimal that lost its unit in full-frame OCR is not a
+      // weight yet. Re-read its actual glyphs in a small high-resolution
+      // crop; never infer the unit or amount just from the expected value.
+      if(!targeted&&(hasKg!==hasLb)){
+        const unit=hasKg?'kg':'lb',crop=companionCrop(image,d.tsv,unit);
+        if(crop){
+          targeted=true;const opposite=unit==='kg'?'lb':'kg',candidates=[];
+          for(const mode of [7,8]){
+            const rr=await recognizeRaster(w,crop,mode,12000,'0123456789.,kKgGlLbBiIsS ');
+            const dd=rr.data||{};raw+='\n——\n'+(dd.text||'');candidates.push(...P.parseOCR(dd.text,dd.tsv,dd.confidence).filter(x=>x.unit===opposite));
+            if(candidates.some(x=>out.some(o=>o.unit===unit&&P.agrees(o,x))))break;
+          }
+          const matching=candidates.filter(x=>out.some(o=>o.unit===unit&&P.agrees(o,x)));
+          const selected=matching.length?matching:candidates.filter(x=>x.confidence>=55);
+          for(const f of selected){if(!out.some(x=>x.unit===f.unit&&x.g===f.g))out.push({...f,votes:1})}
+          hasKg=out.some(x=>x.unit==='kg');hasLb=out.some(x=>x.unit==='lb');
+          if(hasKg&&hasLb&&out.some(k=>k.unit==='kg'&&out.some(l=>l.unit==='lb'&&P.agrees(k,l))))break;
+        }
+      }
+      // Do not wait for all heavyweight variants when a domestic kg-only
+      // label has already been read in two different image regions.
+      const hasDecimalKg=out.some(x=>x.unit==='kg'&&x.precision>0);
+      if(i>=1&&hasDecimalKg&&!/(?:\blbs?\b|pounds?|파운드|net\s*weight)/i.test(raw))break;
+      if(i>=2&&(hasDecimalKg||hasLb))break;
     }
     return {out,raw};
-  }catch(e){resetOCR(w);throw e}
+  }catch(e){resetOCR(w);if(out.length)return {out,raw,error:String(e.message||e)};throw e}
 }
 async function process(canvas,source,sample=null){
   if(busy||hold)return;const token=epoch;busy=true;clearResult();updateControls();
-  status('화면 고정 · 바코드와 중량 인식 중…');
+  status('화면 고정 · 바코드 / kg / lb 동시 인식 중…');
   let decoded={codes:[],errors:[]};let ocr={out:[],raw:''},errors=[];
   try{
     if(source==='live'&&camera){frozenSample=sample||frameSample();freezePreview(canvas);}
-    // Both run concurrently on exactly the same captured frame.
+    // Barcode and OCR run concurrently on the same frozen frame; OCR extracts both kg and lb together.
     const [barResult,ocrResult]=await Promise.allSettled([decode(canvas),scanOCR(canvas,source)]);
     if(token!==epoch)return;
     if(barResult.status==='fulfilled'){decoded=barResult.value;errors.push(...decoded.errors)}
     else errors.push('바코드 인식 오류');
-    if(ocrResult.status==='fulfilled')ocr=ocrResult.value;
+    if(ocrResult.status==='fulfilled'){ocr=ocrResult.value;if(ocr.error)errors.push(ocr.error)}
     else errors.push(String(ocrResult.reason?.message||'문자 인식 엔진 오류').slice(0,150));
     let d=P.reconcile(decoded.codes,ocr.out,uniqueSet());
     if(d.kind==='auto'){
-      if(add(d.g,'바코드+OCR',d.unique,d.raw)){showResult(d,ocr.raw);if(source==='live'&&camera)registeredNext(d.g);else status(num(d.g)+'kg 자동 등록 완료')}
+      if(add(d.g,'바코드+문자',d.unique,d.raw)){showResult(d,ocr.raw);if(source==='live'&&camera)registeredNext(d.g);else status(num(d.g)+'kg 자동 등록 완료')}
     }else if(d.kind==='duplicate'){if(source==='live'&&camera)registeredNext(null,true);else status(d.reason)}
     else if(d.kind==='review'||d.kind==='conflict'){
-      hold=true;showResult(d,ocr.raw);status(d.reason+(errors.length?' · '+errors.join(' · '):''),d.kind==='conflict');
+      hold=true;showResult(d,ocr.raw);status(d.reason+(errors.length?' · '+errors.join(' · '):''),d.kind==='conflict'||!!d.warning);
     }else{
       if(source==='photo'||(errors.length&&ocrResult.status==='rejected')){hold=true;showResult(d,ocr.raw)}
       else if(camera){gate.resetStability();bestCapture=null;resumePreview();lastGateState='';}
-      status(errors.length?errors.join(' · ')+' · 라벨 중량을 가까이 비춰 주세요.':'중량 숫자와 kg를 가운데 크게 비춰 주세요.',errors.length>0);
+      status(errors.length?errors.join(' · ')+' · 라벨 중량을 가까이 비춰 주세요.':'중량 숫자와 kg 또는 lb를 가운데 크게 비춰 주세요.',errors.length>0);
     }
   }catch(e){if(token===epoch){hold=false;gate.resetStability();bestCapture=null;status('인식 중 오류가 발생했습니다. 다시 시도하거나 사진을 선택하세요.',true)}}
   finally{busy=false;updateControls();if(token===epoch){if(camera&&!hold)resumePreview();schedule(300)}}
@@ -320,12 +391,12 @@ $('diagnoseBtn').onclick=async()=>{
   try{
     // A tiny single-line image checks the actual recognition path, not a
     // hard-coded answer or a heavyweight full-frame scan.
-    const c=document.createElement('canvas');c.width=640;c.height=100;const ctx=c.getContext('2d');
-    ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='black';ctx.font='bold 52px Arial';ctx.fillText('NET WEIGHT 22.65 kg',15,72);
+    const c=document.createElement('canvas');c.width=950;c.height=130;const ctx=c.getContext('2d');
+    ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='black';ctx.font='bold 48px Arial';ctx.fillText('NET WEIGHT 22.65 kg 49.93 lb',15,84);
     const start=performance.now();w=await getOCR();
     const {data:d}=await recognizeRaster(w,c,7,25000);
-    const got=P.parseOCR(d.text,d.tsv,d.confidence),ok=got.length===1&&got[0].g===22650;
-    status(ok?'문자 인식 점검 성공 · 22.65 kg ('+ocrMode+' 엔진, '+((performance.now()-start)/1000).toFixed(1)+'초) · 기록에 추가되지 않았습니다.':'문자 인식 점검 실패 · '+(d.text.trim().slice(0,120)||'중량 미인식'),!ok);
+    const got=P.parseOCR(d.text,d.tsv,d.confidence),ok=got.some(x=>x.unit==='kg'&&x.g===22650)&&got.some(x=>x.unit==='lb'&&x.g===22648);
+    status(ok?'문자 인식 점검 성공 · 22.65 kg / 49.93 lb ('+ocrMode+' 엔진, '+((performance.now()-start)/1000).toFixed(1)+'초) · 기록에 추가되지 않았습니다.':'문자 인식 점검 실패 · '+(d.text.trim().slice(0,120)||'중량 미인식'),!ok);
   }catch(e){if(w)resetOCR(w);status('문자 인식 점검 실패 · '+String(e.message||e),true)}
   finally{busy=false;updateControls()}
 };

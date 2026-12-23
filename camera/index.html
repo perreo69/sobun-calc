@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f5f7f9">
 <title>카메라 중량계산기</title>
-<link rel="stylesheet" href="camera.css?v=4">
+<link rel="stylesheet" href="camera.css?v=5">
 </head>
 <body>
 <main>
@@ -24,7 +24,7 @@
 <div id="stage" class="stage">
 <video id="video" playsinline muted hidden></video>
 <canvas id="preview" hidden></canvas><div id="cropRect" class="cropRect" hidden></div>
-<div id="cameraEmpty" class="empty"><span class="cameraIcon" aria-hidden="true">📷</span><b>박스 라벨을 한 장씩 비춰 주세요</b><span>중량 숫자와 kg를 중앙에 맞추고 잠시 멈추세요</span></div>
+<div id="cameraEmpty" class="empty"><span class="cameraIcon" aria-hidden="true">📷</span><b>박스 라벨을 한 장씩 비춰 주세요</b><span>중량 숫자와 kg 또는 lb를 중앙에 맞추세요</span></div>
 <div id="freezeBadge" class="freezeBadge" hidden>화면 고정</div>
 <div id="guide" class="guide" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 </div>
@@ -39,7 +39,7 @@
 </div>
 <div id="result" class="result" hidden>
 <div class="resultHead"><span id="resultKind" class="tag"></span><strong id="resultWeight">—</strong></div>
-<div class="compare"><div><span>바코드</span><b id="barcodeVal">—</b></div><div><span>문자(OCR)</span><b id="ocrVal">—</b></div></div>
+<div class="compare"><div><span>바코드</span><b id="barcodeVal">—</b></div><div><span>kg 문자</span><b id="ocrVal">—</b></div><div><span>lb → kg</span><b id="lbVal">—</b></div></div>
 <p id="resultReason" class="reason"></p>
 <div class="resultActions"><button id="confirmBtn" class="primary" type="button" hidden>등록</button><button id="nextBtn" type="button">다음 박스</button></div>
 <details id="resultDetails"><summary>인식 원문 확인</summary><p id="rawBarcode"></p><pre id="rawOCR"></pre></details>
@@ -57,7 +57,7 @@
 <p class="foot">기존 계산기·ERP와 별도 저장됩니다. 중량이 등록되면 확인음이 울립니다. 최초 인식 엔진 준비에는 인터넷 연결이 필요합니다.</p>
 </main>
 <dialog id="historyDialog"><div class="sectionHead"><h2>저장 내역</h2><button id="historyClose" type="button">닫기</button></div><div id="savedList"></div></dialog>
-<script src="recognition.js?v=4"></script>
-<script src="motion.js?v=4"></script>
-<script src="camera.js?v=4"></script>
+<script src="recognition.js?v=5"></script>
+<script src="motion.js?v=5"></script>
+<script src="camera.js?v=5"></script>
 </body></html>

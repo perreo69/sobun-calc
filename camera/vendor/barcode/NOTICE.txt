@@ -1,0 +1,5 @@
+ZXing browser 0.1.5, MIT license (LICENSE).
+The pinned UMD distribution was retrieved from:
+https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js
+It includes ZXing for JS library code, Apache License 2.0 (zxing-library.LICENSE).
+This unmodified bundle is served locally for reliable barcode decoding without a third-party script request.
