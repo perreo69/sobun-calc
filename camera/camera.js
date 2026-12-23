@@ -483,6 +483,6 @@ $('historyOpen').onclick=()=>{renderSaved();$('historyDialog').showModal()};$('h
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&camera)stopCamera('화면이 바뀌어 카메라를 종료했습니다.')});
 window.addEventListener('pagehide',()=>{if(camera)camera.getTracks().forEach(t=>t.stop());epoch++;clearTimeout(timer)});
 render();updateControls();
-// Prepare recognition in the background; the UI stays usable during first load.
-getOCR().catch(()=>{});getZXing().catch(()=>{});
+// Recognition engines are prepared only when the user starts a scan.
+// Opening the calculator never triggers a multi-megabyte engine download.
 })();
