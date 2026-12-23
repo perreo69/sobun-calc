@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f5f7f9">
 <title>카메라 중량계산기</title>
-<link rel="stylesheet" href="camera.css?v=2">
+<link rel="stylesheet" href="camera.css?v=3">
 </head>
 <body>
 <main>
@@ -24,7 +24,7 @@
 <div id="stage" class="stage">
 <video id="video" playsinline muted hidden></video>
 <canvas id="preview" hidden></canvas><div id="cropRect" class="cropRect" hidden></div>
-<div id="cameraEmpty" class="empty"><span class="cameraIcon" aria-hidden="true">📷</span><b>박스 라벨을 한 장씩 비춰 주세요</b><span>중량과 kg가 선명하게 보이도록 가까이</span></div>
+<div id="cameraEmpty" class="empty"><span class="cameraIcon" aria-hidden="true">📷</span><b>박스 라벨을 한 장씩 비춰 주세요</b><span>중량 숫자와 kg를 가이드 중앙에 맞추세요</span></div>
 <div id="guide" class="guide" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 </div>
 <div id="scanStatus" class="status" role="status" aria-live="polite">카메라를 시작하거나 사진을 선택하세요.</div>
@@ -56,6 +56,6 @@
 <p class="foot">기존 계산기·ERP와 별도 저장됩니다. 중량이 등록되면 확인음이 울립니다. 최초 인식 엔진 준비에는 인터넷 연결이 필요합니다.</p>
 </main>
 <dialog id="historyDialog"><div class="sectionHead"><h2>저장 내역</h2><button id="historyClose" type="button">닫기</button></div><div id="savedList"></div></dialog>
-<script src="recognition.js?v=2"></script>
-<script src="camera.js?v=2"></script>
+<script src="recognition.js?v=3"></script>
+<script src="camera.js?v=3"></script>
 </body></html>
